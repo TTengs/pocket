@@ -1,20 +1,25 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, DestroyRef, computed, inject, signal, viewChild } from '@angular/core';
 import { SpotifyAuthService } from '../spotify/spotify-auth.service';
 import { SpotifyPlayerService } from '../spotify/spotify-player.service';
 import { TrackSearchComponent } from '../spotify/track-search';
 import { SyncPanelComponent } from '../sync/sync-panel';
 import { SyncService } from '../sync/sync.service';
-import { mediaToReported } from '../sync/timing';
 import { AlphaTabService, SAMPLE_TABS } from '../tab/alphatab.service';
 import { TabViewComponent } from '../tab/tab-view';
 import { formatMs } from '../util/format';
-
-/** How much playback before bar 1 the "to start" button leaves. */
-const PREROLL_MS = 2_000;
+import { PlaybackService } from './playback.service';
+import { PracticePanelComponent } from './practice-panel';
 
 @Component({
   selector: 'app-practice',
-  imports: [TabViewComponent, SyncPanelComponent, TrackSearchComponent],
+  imports: [
+    DecimalPipe,
+    TabViewComponent,
+    SyncPanelComponent,
+    TrackSearchComponent,
+    PracticePanelComponent,
+  ],
   templateUrl: './practice.html',
   styleUrl: './practice.scss',
   host: {
@@ -27,16 +32,25 @@ export class PracticeComponent {
   protected readonly player = inject(SpotifyPlayerService);
   protected readonly tab = inject(AlphaTabService);
   protected readonly sync = inject(SyncService);
+  protected readonly playback = inject(PlaybackService);
   private readonly syncPanel = viewChild(SyncPanelComponent);
 
   protected readonly samples = SAMPLE_TABS;
   protected readonly now = signal(performance.now());
   protected readonly position = computed(() => {
     this.now();
-    return formatMs(this.player.positionNow(), false);
+    return formatMs(this.playback.positionMs(), false);
   });
   protected readonly volumePercent = computed(() => Math.round(this.player.volume() * 100));
-  protected readonly duration = computed(() => formatMs(this.player.durationMs(), false));
+  protected readonly duration = computed(() => {
+    this.now();
+    this.player.durationMs();
+    return formatMs(this.playback.durationMs(), false);
+  });
+  protected readonly showTransport = computed(
+    () => this.playback.mode() === 'synth' || this.player.deviceId() !== null,
+  );
+  protected readonly spotifyMode = computed(() => this.playback.mode() === 'spotify');
 
   constructor() {
     const timer = setInterval(() => this.now.set(performance.now()), 250);
@@ -65,48 +79,49 @@ export class PracticeComponent {
     this.tab.selectTrack(Number((event.target as HTMLSelectElement).value));
   }
 
-  protected seekBy(deltaMs: number): void {
-    void this.player.seek(this.player.positionNow() + deltaMs);
-  }
-
-  protected toStart(): void {
-    void this.player.seek(
-      mediaToReported(this.sync.startOffsetMs() - PREROLL_MS, this.sync.latencyMs()),
-    );
-  }
-
   protected onVolume(value: string): void {
-    void this.player.setVolume(Number(value) / 100);
+    this.playback.setVolume(Number(value) / 100);
   }
 
   /**
-   * Keyboard shortcuts: Space play/pause, ←/→ seek 5 s, Home to start, B pin the nearest bar,
-   * T tap a downbeat, Z undo the last tap.
+   * Keyboard shortcuts: Space play/pause, ←/→ seek 5 s, Home to start (or loop start), L loop the
+   * current bar / end the loop, and in Spotify mode B pin the nearest bar, T tap a downbeat,
+   * Z undo the last tap.
    */
   protected onKeydown(event: KeyboardEvent): void {
     if (event.ctrlKey || event.metaKey || event.altKey || isEditable(event.target)) {
       return;
     }
-    const hasTrack = this.player.track() !== null;
+    const canPlay = this.playback.canPlay();
+    const hasTrack = this.spotifyMode() && this.player.track() !== null;
     switch (event.code) {
       case 'Space':
         // Also stops the page from scrolling and a focused button from being "clicked".
         event.preventDefault();
-        if (hasTrack && !event.repeat) {
-          void this.player.togglePlay();
+        if (canPlay && !event.repeat) {
+          this.playback.togglePlay();
         }
         break;
       case 'ArrowLeft':
       case 'ArrowRight':
-        if (hasTrack && !isRange(event.target)) {
+        if (canPlay && !isRange(event.target)) {
           event.preventDefault();
-          this.seekBy(event.code === 'ArrowLeft' ? -5_000 : 5_000);
+          this.playback.seekBy(event.code === 'ArrowLeft' ? -5_000 : 5_000);
         }
         break;
       case 'Home':
-        if (hasTrack) {
+        if (canPlay) {
           event.preventDefault();
-          this.toStart();
+          this.playback.toStart();
+        }
+        break;
+      case 'KeyL':
+        if (!event.repeat && this.tab.timeline()) {
+          if (this.playback.loop()) {
+            this.playback.clearLoop();
+          } else {
+            this.playback.loopCurrentBar();
+          }
         }
         break;
       case 'KeyB':
@@ -125,7 +140,7 @@ export class PracticeComponent {
         }
         break;
       case 'KeyZ':
-        if (!event.repeat) {
+        if (this.spotifyMode() && !event.repeat) {
           this.sync.undoTap();
         }
         break;

@@ -19,10 +19,15 @@ export const SAMPLE_TABS: SampleTab[] = [
   { name: 'karma-police.gp', url: '/samples/karma-police.gp' },
 ];
 
+export type TabPlayerMode = 'external' | 'synth';
+
+export const SOUNDFONT_URL = '/alphatab/soundfont/sonivox.sf2';
+
 /**
  * Wraps the alphaTab API: loading Guitar Pro files, choosing the rendered track and
- * applying sync points. The player runs in `EnabledExternalMedia` mode, so alphaTab never
- * produces audio itself; the position is driven from outside (see SyncService).
+ * applying sync points. Normally the player runs in `EnabledExternalMedia` mode, so alphaTab
+ * never produces audio itself and the position is driven from outside (see SyncService). For
+ * slowed-down practice it can switch to its own synthesizer (see PlaybackService).
  */
 @Injectable({ providedIn: 'root' })
 export class AlphaTabService implements OnDestroy {
@@ -35,13 +40,21 @@ export class AlphaTabService implements OnDestroy {
   readonly error = signal<string | null>(null);
   readonly fileName = signal<string | null>(null);
   readonly title = signal<string | null>(null);
+  readonly songTitle = signal<string | null>(null);
+  readonly artist = signal<string | null>(null);
   readonly tracks = signal<TrackInfo[]>([]);
   readonly selectedTrack = signal<number | null>(null);
   /** Facts about the loaded tab needed by the timing model; set once the MIDI is generated. */
   readonly timeline = signal<ScoreTimeline | null>(null);
 
-  /** Called when the user presses a beat, right before alphaTab seeks to it. */
-  onBeatMouseDown: (() => void) | null = null;
+  readonly playerMode = signal<TabPlayerMode>('external');
+  /** The current player is ready to play (synth: soundfont and MIDI loaded). */
+  readonly playerReady = signal(false);
+  /** alphaTab's own player is playing (only meaningful in synth mode). */
+  readonly playerPlaying = signal(false);
+
+  private readonly beatListeners = new Set<(barIndex: number) => void>();
+  private readonly rangeListeners = new Set<(range: alphaTab.synth.PlaybackRange | null) => void>();
 
   get instance(): alphaTab.AlphaTabApi | null {
     return this.api;
@@ -73,19 +86,66 @@ export class AlphaTabService implements OnDestroy {
             enableAnimatedBeatCursor: true,
             enableUserInteraction: true,
             enableSeekToClick: true,
-            enablePlaybackRangeSelection: false,
+            enablePlaybackRangeSelection: true,
+            resetPlaybackRangeOnClick: false,
             scrollElement,
             scrollMode: alphaTab.ScrollMode.Continuous,
           },
         } as alphaTab.json.SettingsJson),
     );
     const api = this.api;
-    this.listen(api.midiLoaded, (e) => this.zone.run(() => this.updateTimeline(e)));
-    this.listen(api.beatMouseDown, () => this.onBeatMouseDown?.());
+    this.listen(api.midiLoaded, () => this.zone.run(() => this.updateTimeline()));
+    this.listen<alphaTab.model.Beat>(api.beatMouseDown, (beat) =>
+      this.beatListeners.forEach((fn) => fn(beat.voice.bar.index)),
+    );
+    this.listen<alphaTab.synth.PlaybackRangeChangedEventArgs>(api.playbackRangeChanged, (e) =>
+      this.zone.run(() => this.rangeListeners.forEach((fn) => fn(e.playbackRange))),
+    );
+    this.listen(api.playerReady, () => this.zone.run(() => this.playerReady.set(true)));
+    this.listen<alphaTab.synth.PlayerStateChangedEventArgs>(api.playerStateChanged, (e) =>
+      this.zone.run(() => this.playerPlaying.set(e.state === alphaTab.synth.PlayerState.Playing)),
+    );
     this.listen(api.error, (e) => this.zone.run(() => this.error.set(e.message)));
     this.listen(api.renderStarted, () => this.zone.run(() => this.loading.set(true)));
     this.listen(api.renderFinished, () => this.zone.run(() => this.loading.set(false)));
+    this.playerMode.set('external');
+    this.playerReady.set(false);
+    this.playerPlaying.set(false);
     this.ready.set(true);
+  }
+
+  /** Called with the bar index when the user presses a beat, right before alphaTab seeks to it. */
+  onBeatMouseDown(fn: (barIndex: number) => void): () => void {
+    this.beatListeners.add(fn);
+    return () => this.beatListeners.delete(fn);
+  }
+
+  /** Called when the playback range changes, e.g. after the user drags over bars. */
+  onPlaybackRangeChanged(fn: (range: alphaTab.synth.PlaybackRange | null) => void): () => void {
+    this.rangeListeners.add(fn);
+    return () => this.rangeListeners.delete(fn);
+  }
+
+  /**
+   * Swaps alphaTab's player. alphaTab destroys the old player and creates a new one, which
+   * reloads the MIDI (and for the synth the soundfont); `playerReady` turns true when done.
+   */
+  setPlayerMode(mode: TabPlayerMode): void {
+    const api = this.api;
+    if (!api || mode === this.playerMode()) {
+      return;
+    }
+    this.playerReady.set(false);
+    this.playerPlaying.set(false);
+    this.playerMode.set(mode);
+    const player = api.settings.player;
+    if (mode === 'synth') {
+      player.soundFont = SOUNDFONT_URL;
+      player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
+    } else {
+      player.playerMode = alphaTab.PlayerMode.EnabledExternalMedia;
+    }
+    api.updateSettings();
   }
 
   async loadUrl(url: string, name: string): Promise<void> {
@@ -121,6 +181,8 @@ export class AlphaTabService implements OnDestroy {
       this.timeline.set(null);
       this.fileName.set(name);
       this.title.set([score.artist, score.title].filter(Boolean).join(' – ') || name);
+      this.songTitle.set(score.title?.trim() || null);
+      this.artist.set(score.artist?.trim() || null);
       this.tracks.set(tracks);
       this.selectedTrack.set(drums?.index ?? null);
       this.loading.set(true);
@@ -159,6 +221,8 @@ export class AlphaTabService implements OnDestroy {
     this.api?.destroy();
     this.api = null;
     this.ready.set(false);
+    this.playerReady.set(false);
+    this.playerPlaying.set(false);
   }
 
   private listen<T>(
@@ -168,7 +232,7 @@ export class AlphaTabService implements OnDestroy {
     this.apiListeners.push((emitter as alphaTab.IEventEmitterOfT<T>).on(fn));
   }
 
-  private updateTimeline(e: alphaTab.synth.PositionChangedEventArgs): void {
+  private updateTimeline(): void {
     const score = this.api?.score;
     const bars = this.api?.tickCache?.masterBars ?? [];
     if (!score || bars.length === 0) {
@@ -178,19 +242,27 @@ export class AlphaTabService implements OnDestroy {
     // The last played bar may be a repeated bar; sync points address it by occurrence.
     const last = bars[bars.length - 1].masterBar;
     const occurrence = bars.filter((b) => b.masterBar === last).length - 1;
-    this.timeline.set({
+    const times = barTimesFromTicks(
+      bars.map((b) => ({
+        barIndex: b.masterBar.index,
+        start: b.start,
+        end: b.end,
+        tempoChanges: b.tempoChanges,
+        beats: b.masterBar.timeSignatureNumerator,
+      })),
+      score.tempo,
+    );
+    const timeline: ScoreTimeline = {
       fileBpm: score.tempo,
-      scoreEndMs: e.endTime,
+      // From the tempo map rather than the MIDI event: that one depends on the player mode,
+      // the playback speed and sync points.
+      scoreEndMs: times.at(-1)?.endMs ?? 0,
       end: { barIndex: last.index, barOccurrence: occurrence, barPosition: 1 },
-      bars: barTimesFromTicks(
-        bars.map((b) => ({
-          barIndex: b.masterBar.index,
-          start: b.start,
-          end: b.end,
-          tempoChanges: b.tempoChanges,
-        })),
-        score.tempo,
-      ),
-    });
+      bars: times,
+    };
+    // The MIDI is reloaded when the player is swapped; keep the timeline if nothing changed.
+    if (JSON.stringify(timeline) !== JSON.stringify(this.timeline())) {
+      this.timeline.set(timeline);
+    }
   }
 }

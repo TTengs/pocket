@@ -37,6 +37,20 @@
     font-size: 1rem;
   }
 
+  .play.counting {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .badge {
+    padding: 0.1rem 0.45rem;
+    border: 1px solid var(--accent);
+    border-radius: 999px;
+    color: var(--accent);
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
   .time {
     font-variant-numeric: tabular-nums;
     color: var(--muted);

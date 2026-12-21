@@ -15,6 +15,7 @@ import {
   Anchor,
   BarSyncPoint,
   BarTime,
+  MediaRange,
   SongSyncSettings,
   TapPoint,
   TapState,
@@ -44,6 +45,15 @@ const END_GUARD_MS = 30;
 /** A seek request from alphaTab is only honoured this long after the user pressed a beat. */
 const USER_SEEK_WINDOW_MS = 1_500;
 const LATENCY_KEY = 'pocket.latencyMs';
+/** Jump back to the loop start this long before the loop end (one update interval of slack). */
+const LOOP_WRAP_LEAD_MS = 20;
+/** Ignore further loop wraps this long after one, until Spotify reports the new position. */
+const LOOP_WRAP_COOLDOWN_MS = 500;
+
+/** A loop in media time; `limitMs` is the latest position pushed to alphaTab inside the loop. */
+export interface MediaLoop extends MediaRange {
+  limitMs: number;
+}
 
 const DEFAULT_SONG_SETTINGS: SongSyncSettings = {
   bpmOverride: null,
@@ -112,6 +122,10 @@ export class SyncService {
   });
   /** The played bar nearest to the cursor; updated by the position loop. */
   readonly cursorBar = signal<BarTime | null>(null);
+  /** Whether Spotify drives the cursor; off while alphaTab's own synth plays (slow practice). */
+  readonly enabled = signal(true);
+  /** Loop in media time; Spotify jumps back to its start when it reaches the end. */
+  readonly loop = signal<MediaLoop | null>(null);
 
   readonly fileBpm = computed(() => this.tab.timeline()?.fileBpm ?? null);
   readonly effectiveBpm = computed(() => {
@@ -162,7 +176,9 @@ export class SyncService {
   private loopTimer: ReturnType<typeof setInterval> | null = null;
   private lastPushed = Number.NaN;
   private userSeekUntil = 0;
+  private loopWrapUntil = 0;
   private tapState: TapState | null = null;
+  private offBeatMouseDown: (() => void) | null = null;
   private tapUndo: TapUndo[] = [];
 
   private readonly handler: alphaTab.synth.IExternalMediaHandler;
@@ -177,8 +193,10 @@ export class SyncService {
       playbackRate: 1,
       masterVolume: 1,
       seekTo: (mediaMs: number) => sync.onAlphaTabSeek(mediaMs),
-      play: () => void sync.spotify.resume(),
-      pause: () => void sync.spotify.pause(),
+      // Spotify is controlled by the app (see PlaybackService); alphaTab only follows it. alphaTab
+      // calls these itself when it is told to play/pause or reaches the end of the tab.
+      play: () => undefined,
+      pause: () => undefined,
     };
 
     // Load per-song settings whenever the Spotify track / tab combination changes.
@@ -214,9 +232,10 @@ export class SyncService {
     effect(() => {
       const playing = this.spotify.playing();
       const ready = this.tab.timeline() !== null;
+      const enabled = this.enabled();
       untracked(() => {
         const api = this.tab.instance;
-        if (!api || !ready) {
+        if (!api || !ready || !enabled) {
           return;
         }
         this.pushPosition(true);
@@ -239,8 +258,11 @@ export class SyncService {
       return;
     }
     output.handler = this.handler;
-    this.tab.onBeatMouseDown = () => (this.userSeekUntil = performance.now() + USER_SEEK_WINDOW_MS);
+    this.offBeatMouseDown ??= this.tab.onBeatMouseDown(
+      () => (this.userSeekUntil = performance.now() + USER_SEEK_WINDOW_MS),
+    );
     this.stop();
+    this.lastPushed = Number.NaN;
     this.zone.runOutsideAngular(() => {
       this.loopTimer = setInterval(() => this.pushPosition(false), UPDATE_INTERVAL_MS);
     });
@@ -451,12 +473,32 @@ export class SyncService {
     this.lastPushed = Number.NaN;
   }
 
+  /** Re-applies the sync points, e.g. after alphaTab's player was swapped. */
+  reapply(): void {
+    const anchors = this.anchors();
+    if (anchors.length > 0) {
+      this.applyAnchors(anchors);
+    }
+  }
+
+  /** Sends the cursor to its current place right away, e.g. after switching back to Spotify. */
+  refresh(): void {
+    this.pushPosition(true);
+  }
+
   private pushPosition(force: boolean): void {
     const output = this.tab.externalOutput;
     const anchors = this.anchors();
     const timeline = this.tab.timeline();
-    if (!output || !timeline || anchors.length === 0 || !this.spotify.track()) {
+    if (!this.enabled() || !output || !timeline || anchors.length === 0 || !this.spotify.track()) {
       return;
+    }
+    const loop = this.loop();
+    if (loop && this.spotify.playing() && performance.now() > this.loopWrapUntil) {
+      if (this.mediaPosition() >= loop.endMs - LOOP_WRAP_LEAD_MS) {
+        this.loopWrapUntil = performance.now() + LOOP_WRAP_COOLDOWN_MS;
+        void this.spotify.seek(mediaToReported(loop.startMs, this.latencyMs()));
+      }
     }
     if (!force && !this.spotify.playing() && !Number.isNaN(this.lastPushed)) {
       // While paused only push when the position changed (e.g. after a seek).
@@ -466,8 +508,13 @@ export class SyncService {
     }
     // Keep the cursor on bar 1 during the intro and just before the end of the tab.
     const startLimit = scoreToMedia(anchors, 0);
-    const endLimit = scoreToMedia(anchors, Math.max(0, timeline.scoreEndMs - END_GUARD_MS));
-    const media = Math.max(startLimit, Math.min(this.mediaPosition(), endLimit));
+    let endLimit = scoreToMedia(anchors, Math.max(0, timeline.scoreEndMs - END_GUARD_MS));
+    let media = this.mediaPosition();
+    if (loop) {
+      // alphaTab must not reach the end of its playback range: it would stop and rewind.
+      endLimit = Math.min(endLimit, loop.limitMs);
+    }
+    media = Math.max(startLimit, Math.min(media, endLimit));
     this.lastPushed = media;
     output.updatePosition(media);
 

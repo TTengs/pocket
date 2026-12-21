@@ -41,7 +41,9 @@ npm run build    # production build into dist/pocket
    switches to another track. Only the selected track is rendered.
 2. **Log in with Spotify**, then press **Connect player**. This creates a "Pocket" device in the
    browser and transfers playback to it.
-3. **Search** for the song and pick a result to start playing it. Use the transport buttons to
+3. **Search** for the song and pick a result to start playing it. When the Guitar Pro file has a
+   title (and artist), Pocket searches Spotify for it automatically as soon as the player is
+   connected, unless that song is already playing. Use the transport buttons to
    play/pause, jump ±5 s, or go back to just before bar 1. The volume slider sets the Spotify
    player's volume (saved globally).
 4. **Sync the cursor** in the right-hand panel:
@@ -66,25 +68,39 @@ npm run build    # production build into dist/pocket
    - **Latency**: a global −500…+500 ms compensation for audio output delay (e.g. Bluetooth
      headphones). Positive values hold the cursor back.
 5. **Click any beat** in the tab to seek Spotify to that point.
+6. **Practise** with the _Playback_ and _Loop_ sections at the top of the right-hand panel:
+   - **Loop**: drag across bars in the tab, type a _From/To bar_ range and press _Set_, or press
+     **L** to loop the bar under the cursor. Loops always cover whole bars. Spotify jumps back to
+     the loop start at the end of the last bar, and play starts from the loop if the cursor is
+     outside it. Click outside the loop, press **L** again or press _Clear_ to end it.
+   - **Count-in**: plays one bar of clicks (accent on the first) before playback starts, in the
+     tempo of the bar you start in. With Spotify, the recording is rewound by one bar, so the
+     clicks lead straight into the bar; before bar 1 they click over silence.
+   - **Synth (speed)**: Spotify can't change speed, so this mode plays the tab with alphaTab's
+     own synthesiser (all tracks) at 25–150 % speed, with an optional metronome. _Mute drums_
+     leaves out the drum track so you can play it yourself. Loops and count-in work here too.
+     Switching back to _Spotify_ continues the recording from the cursor.
 
 Keyboard shortcuts (ignored while typing in a text or number field):
 
-| Key   | Action                                   |
-| ----- | ---------------------------------------- |
-| Space | Play / pause                             |
-| ← / → | Seek −5 s / +5 s                         |
-| Home  | Back to 2 s before bar 1                 |
-| B     | Pin the bar nearest to the cursor to now |
-| T     | Tap a downbeat (tap along)               |
-| Z     | Undo the last tap                        |
+| Key   | Action                                      |
+| ----- | ------------------------------------------- |
+| Space | Play / pause                                |
+| ← / → | Seek −5 s / +5 s                            |
+| Home  | Back to the loop start, or 2 s before bar 1 |
+| L     | Loop the current bar / end the loop         |
+| B     | Pin the bar nearest to the cursor to now    |
+| T     | Tap a downbeat (tap along)                  |
+| Z     | Undo the last tap                           |
 
 BPM override, start offset and bar sync points are saved in `localStorage` per Spotify track + tab
-file name. Latency and volume are saved globally.
+file name. Latency, volume and the practice settings (speed, count-in, metronome, mute drums) are
+saved globally. B, T and Z only work in Spotify mode.
 
 ## How it works
 
 - `src/app/tab/alphatab.service.ts` runs alphaTab in `PlayerMode.EnabledExternalMedia`, so alphaTab
-  never plays audio itself. Its synth is not used; all audio comes from Spotify.
+  never plays audio itself in Spotify mode; all audio comes from Spotify. Synth mode is opt-in.
 - `src/app/spotify/` holds the PKCE login (`SpotifyAuthService`), Web API calls (`SpotifyApiService`)
   and the Web Playback SDK wrapper (`SpotifyPlayerService`). The SDK player reports its position via
   `player_state_changed` and `getCurrentState()`, and the app interpolates between reports with
@@ -95,9 +111,14 @@ file name. Latency and volume are saved globally.
 - `src/app/sync/sync.service.ts` implements alphaTab's `IExternalMediaHandler` on top of Spotify,
   applies the anchors as alphaTab sync points, and pushes the latency-corrected Spotify position to
   alphaTab about every 50 ms while playing. User clicks on beats are forwarded as Spotify seeks.
+- `src/app/practice/playback.service.ts` is the transport the UI uses. It switches alphaTab between
+  external media (Spotify) and its synthesiser (`updateSettings()` recreates the player), and
+  handles loops and count-ins. A loop is a whole-bar range: in synth mode it becomes alphaTab's
+  `playbackRange` + `isLooping`; with Spotify, `SyncService` seeks back to the loop start and
+  keeps alphaTab's cursor inside the range. `metronome.service.ts` schedules the Spotify count-in
+  clicks with Web Audio on Spotify's reported clock.
 - `angular.json` copies alphaTab's music font, worker/worklet modules and soundfont next to the app,
-  because alphaTab only ships a Vite/webpack plugin. The soundfont is copied but not loaded, since
-  playback is external.
+  because alphaTab only ships a Vite/webpack plugin. The soundfont is only loaded in synth mode.
 
 ## Roadmap
 
@@ -106,3 +127,4 @@ file name. Latency and volume are saved globally.
 - [x] Phase 3: cursor sync with manual BPM, start offset and latency
 - [x] Per-bar sync points for recordings that drift, volume, keyboard shortcuts
 - [x] Tap-to-sync (tap along to generate sync points for every bar)
+- [x] Loops, count-in, slow practice with alphaTab's synth, automatic Spotify search

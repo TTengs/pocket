@@ -45,32 +45,53 @@
     }
   </div>
 
-  @if (player.deviceId()) {
+  @if (showTransport()) {
     <div class="group transport">
       <button
         type="button"
-        title="Back to 2 s before bar 1"
-        (click)="toStart()"
-        [disabled]="!player.track()"
+        [title]="playback.loop() ? 'Back to the loop start' : 'Back to the start'"
+        (click)="playback.toStart()"
+        [disabled]="!playback.canPlay()"
       >
         ⏮
       </button>
-      <button type="button" title="Back 5 s" (click)="seekBy(-5000)" [disabled]="!player.track()">
+      <button
+        type="button"
+        title="Back 5 s"
+        (click)="playback.seekBy(-5000)"
+        [disabled]="!playback.canPlay()"
+      >
         −5s
       </button>
       <button
         type="button"
         class="play"
-        [title]="player.playing() ? 'Pause' : 'Play'"
-        (click)="player.togglePlay()"
-        [disabled]="!player.track()"
+        [class.counting]="playback.countingIn()"
+        [title]="playback.playing() ? 'Pause' : 'Play'"
+        (click)="playback.togglePlay()"
+        [disabled]="!playback.canPlay()"
       >
-        {{ player.playing() ? '❚❚' : '▶' }}
+        {{ playback.playing() ? '❚❚' : '▶' }}
       </button>
-      <button type="button" title="Forward 5 s" (click)="seekBy(5000)" [disabled]="!player.track()">
+      <button
+        type="button"
+        title="Forward 5 s"
+        (click)="playback.seekBy(5000)"
+        [disabled]="!playback.canPlay()"
+      >
         +5s
       </button>
       <span class="time">{{ position() }} / {{ duration() }}</span>
+      @if (!spotifyMode()) {
+        <span class="badge" title="alphaTab's synthesizer plays the tab">
+          Synth {{ playback.speed() * 100 | number: '1.0-0' }}%
+        </span>
+      }
+      @if (playback.loopBars(); as bars) {
+        <span class="badge" title="Looping (L or Clear to end)">
+          ⟲ {{ bars.from }}{{ bars.from === bars.to ? '' : '–' + bars.to }}
+        </span>
+      }
       <label class="volume" title="Volume">
         <span aria-hidden="true">{{ player.volume() === 0 ? '🔇' : '🔊' }}</span>
         <input
@@ -112,6 +133,9 @@
 <main class="content">
   <app-tab-view class="tab" />
   <aside class="panel">
-    <app-sync-panel />
+    <app-practice-panel />
+    @if (spotifyMode()) {
+      <app-sync-panel />
+    }
   </aside>
 </main>

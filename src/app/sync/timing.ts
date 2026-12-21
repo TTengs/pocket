@@ -40,6 +40,11 @@ export interface BarTime {
   barOccurrence: number;
   startMs: number;
   endMs: number;
+  /** Tick range of the played bar (alphaTab's tick cache), when known. */
+  startTick?: number;
+  endTick?: number;
+  /** Beats per bar (time signature numerator), when known. */
+  beats?: number;
 }
 
 /** Facts about the loaded tab needed for the mapping. */
@@ -78,6 +83,8 @@ export interface BarTicks {
   end: number;
   /** Absolute tick positions inside `start..end`. */
   tempoChanges: readonly { tick: number; tempo: number }[];
+  /** Time signature numerator of the bar. */
+  beats?: number;
 }
 
 /** alphaTab's `FlatSyncPoint` shape (kept structural so this module stays dependency free). */
@@ -184,7 +191,18 @@ export function barTimesFromTicks(bars: readonly BarTicks[], initialBpm: number)
       }
     }
     ms += ticksToMs(bar.end - tick, tempo);
-    result.push({ barIndex: bar.barIndex, barOccurrence: occurrence, startMs, endMs: ms });
+    const time: BarTime = {
+      barIndex: bar.barIndex,
+      barOccurrence: occurrence,
+      startMs,
+      endMs: ms,
+      startTick: bar.start,
+      endTick: bar.end,
+    };
+    if (bar.beats && bar.beats > 0) {
+      time.beats = bar.beats;
+    }
+    result.push(time);
   }
   return result;
 }
@@ -474,4 +492,144 @@ export function interpolatePosition(
 /** localStorage key for per-song settings: one entry per Spotify track + tab file pair. */
 export function songSettingsKey(spotifyTrackId: string, gpFileName: string): string {
   return `pocket.song.${spotifyTrackId}::${gpFileName}`;
+}
+
+/** A loop over whole played bars: positions in `ScoreTimeline.bars`, both inclusive. */
+export interface LoopRange {
+  from: number;
+  to: number;
+}
+
+/** A range in media time (ms). */
+export interface MediaRange {
+  startMs: number;
+  endMs: number;
+}
+
+/** Puts a loop in order and inside the tab; null when the tab has no bars. */
+export function normalizeLoop(timeline: ScoreTimeline, from: number, to: number): LoopRange | null {
+  const last = timeline.bars.length - 1;
+  if (last < 0 || !Number.isFinite(from) || !Number.isFinite(to)) {
+    return null;
+  }
+  const clamp = (n: number) => Math.min(last, Math.max(0, Math.round(n)));
+  const [a, b] = [clamp(from), clamp(to)].sort((x, y) => x - y);
+  return { from: a, to: b };
+}
+
+/** Position (in `ScoreTimeline.bars`) of the played bar containing a tick, or -1 without ticks. */
+export function barPositionAtTick(timeline: ScoreTimeline, tick: number): number {
+  const bars = timeline.bars;
+  if (bars.length === 0 || bars[0].startTick === undefined || !Number.isFinite(tick)) {
+    return -1;
+  }
+  for (let i = bars.length - 1; i >= 0; i--) {
+    if (tick >= (bars[i].startTick ?? 0)) {
+      return i;
+    }
+  }
+  return 0;
+}
+
+/** Position (in `ScoreTimeline.bars`) of the played bar containing a score time. */
+export function barPositionAtScore(timeline: ScoreTimeline, scoreMs: number): number {
+  const bars = timeline.bars;
+  for (let i = bars.length - 1; i >= 0; i--) {
+    if (scoreMs >= bars[i].startMs) {
+      return i;
+    }
+  }
+  return bars.length > 0 ? 0 : -1;
+}
+
+/** Score time of a tick, linear inside its bar. */
+export function tickToScoreMs(timeline: ScoreTimeline, tick: number): number {
+  const i = barPositionAtTick(timeline, tick);
+  if (i < 0) {
+    return 0;
+  }
+  const bar = timeline.bars[i];
+  const span = (bar.endTick ?? 0) - (bar.startTick ?? 0);
+  const f = span > 0 ? Math.min(1, Math.max(0, (tick - bar.startTick!) / span)) : 0;
+  return bar.startMs + f * (bar.endMs - bar.startMs);
+}
+
+/** Tick margin alphaTab keeps before the end of a selected range so the next bar doesn't sound. */
+export const LOOP_END_TICK_MARGIN = 50;
+
+/** alphaTab playback range (ticks) for a loop, or null when ticks are unknown. */
+export function loopTicks(
+  timeline: ScoreTimeline,
+  loop: LoopRange,
+): { startTick: number; endTick: number } | null {
+  const from = timeline.bars[loop.from];
+  const to = timeline.bars[loop.to];
+  if (from?.startTick === undefined || to?.endTick === undefined) {
+    return null;
+  }
+  return {
+    startTick: from.startTick,
+    endTick: Math.max(from.startTick + 1, to.endTick - LOOP_END_TICK_MARGIN),
+  };
+}
+
+/** The whole bars covered by a tick range (e.g. a selection dragged in alphaTab). */
+export function loopFromTicks(
+  timeline: ScoreTimeline,
+  startTick: number,
+  endTick: number,
+): LoopRange | null {
+  const from = barPositionAtTick(timeline, startTick);
+  const to = barPositionAtTick(timeline, endTick);
+  return from < 0 || to < 0 ? null : normalizeLoop(timeline, from, to);
+}
+
+/** Media time range of a loop: from the start of its first bar to the end of its last bar. */
+export function loopMediaRange(
+  timeline: ScoreTimeline,
+  anchors: readonly Anchor[],
+  loop: LoopRange,
+): MediaRange | null {
+  const from = timeline.bars[loop.from];
+  const to = timeline.bars[loop.to];
+  if (!from || !to) {
+    return null;
+  }
+  return {
+    startMs: scoreToMedia(anchors, from.startMs),
+    endMs: scoreToMedia(anchors, to.endMs),
+  };
+}
+
+/** One metronome click in media time. */
+export interface Click {
+  mediaMs: number;
+  /** First beat of the bar. */
+  accent: boolean;
+}
+
+/**
+ * One bar of count-in clicks leading into a played bar: as many clicks as the bar has beats, spaced
+ * by the bar's length in the recording, the last one a beat before the bar starts.
+ */
+export function countInClicks(
+  timeline: ScoreTimeline,
+  anchors: readonly Anchor[],
+  position: number,
+): Click[] {
+  const bar = timeline.bars[position];
+  if (!bar) {
+    return [];
+  }
+  const start = scoreToMedia(anchors, bar.startMs);
+  const length = scoreToMedia(anchors, bar.endMs) - start;
+  const beats = bar.beats && bar.beats > 0 ? bar.beats : 4;
+  if (!(length > 0)) {
+    return [];
+  }
+  const beat = length / beats;
+  return Array.from({ length: beats }, (_, i) => ({
+    mediaMs: start - length + i * beat,
+    accent: i === 0,
+  }));
 }

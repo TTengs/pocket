@@ -1,6 +1,14 @@
 import {
   Anchor,
   assignTap,
+  barPositionAtScore,
+  barPositionAtTick,
+  countInClicks,
+  loopFromTicks,
+  loopMediaRange,
+  loopTicks,
+  normalizeLoop,
+  tickToScoreMs,
   barTimesFromTicks,
   buildAnchors,
   findBar,
@@ -435,6 +443,99 @@ describe('timing', () => {
         state = assignTap(timeline, anchors, at, state);
         expect(state?.position).toBe(bar);
       }
+    });
+  });
+
+  describe('loops and count-in', () => {
+    // 3 bars at 120 BPM, 4/4 then 3/4 then 4/4; bar 1 is repeated (played twice).
+    const ticked: ScoreTimeline = {
+      fileBpm: 120,
+      scoreEndMs: 7_000,
+      end: { barIndex: 2, barOccurrence: 0, barPosition: 1 },
+      bars: barTimesFromTicks(
+        [
+          { barIndex: 0, start: 0, end: 3_840, tempoChanges: [], beats: 4 },
+          { barIndex: 1, start: 3_840, end: 6_720, tempoChanges: [], beats: 3 },
+          { barIndex: 1, start: 6_720, end: 9_600, tempoChanges: [], beats: 3 },
+          { barIndex: 2, start: 9_600, end: 13_440, tempoChanges: [], beats: 4 },
+        ],
+        120,
+      ),
+    };
+    // Recording starts bar 1 at 1 s and is played at 60 BPM (twice as slow).
+    const slow = buildAnchors(ticked, { bpmOverride: 60, startOffsetMs: 1_000 });
+
+    it('keeps ticks and beats on bar times', () => {
+      expect(ticked.bars.map((b) => [b.startTick, b.endTick, b.beats])).toEqual([
+        [0, 3_840, 4],
+        [3_840, 6_720, 3],
+        [6_720, 9_600, 3],
+        [9_600, 13_440, 4],
+      ]);
+    });
+
+    it('finds the played bar at a tick or score time', () => {
+      expect(barPositionAtTick(ticked, 0)).toBe(0);
+      expect(barPositionAtTick(ticked, 3_839)).toBe(0);
+      expect(barPositionAtTick(ticked, 6_720)).toBe(2);
+      expect(barPositionAtTick(ticked, 99_999)).toBe(3);
+      expect(barPositionAtTick(timeline, 0)).toBe(-1);
+      expect(barPositionAtScore(ticked, 1_999)).toBe(0);
+      expect(barPositionAtScore(ticked, 2_000)).toBe(1);
+      expect(barPositionAtScore(ticked, -500)).toBe(0);
+    });
+
+    it('converts ticks to score time inside a bar', () => {
+      expect(tickToScoreMs(ticked, 0)).toBe(0);
+      expect(tickToScoreMs(ticked, 1_920)).toBe(1_000);
+      expect(tickToScoreMs(ticked, 6_720)).toBe(3_500);
+    });
+
+    it('orders and clamps loops', () => {
+      expect(normalizeLoop(ticked, 3, 1)).toEqual({ from: 1, to: 3 });
+      expect(normalizeLoop(ticked, -2, 9)).toEqual({ from: 0, to: 3 });
+      expect(normalizeLoop({ ...ticked, bars: [] }, 0, 1)).toBe(null);
+    });
+
+    it('converts loops to alphaTab tick ranges and back', () => {
+      const range = loopTicks(ticked, { from: 1, to: 2 })!;
+      expect(range).toEqual({ startTick: 3_840, endTick: 9_550 });
+      expect(loopFromTicks(ticked, range.startTick, range.endTick)).toEqual({ from: 1, to: 2 });
+      expect(loopFromTicks(ticked, 5_000, 1_000)).toEqual({ from: 0, to: 1 });
+      expect(loopTicks(timeline, { from: 0, to: 1 })).toBe(null);
+    });
+
+    it('maps loops to media time', () => {
+      expect(loopMediaRange(ticked, slow, { from: 1, to: 2 })).toEqual({
+        startMs: 1_000 + 4_000,
+        endMs: 1_000 + 5_000 * 2,
+      });
+      expect(loopMediaRange(ticked, slow, { from: 7, to: 9 })).toBe(null);
+    });
+
+    it('counts in one bar of the target bar in recording time', () => {
+      // Bar 2 is 3/4 and lasts 3 s in the recording, starting at 5 s.
+      expect(countInClicks(ticked, slow, 1)).toEqual([
+        { mediaMs: 2_000, accent: true },
+        { mediaMs: 3_000, accent: false },
+        { mediaMs: 4_000, accent: false },
+      ]);
+      // Before bar 1 the clicks may lie before the start of the recording.
+      expect(countInClicks(ticked, slow, 0).map((c) => c.mediaMs)).toEqual([
+        -3_000, -2_000, -1_000, 0,
+      ]);
+      expect(countInClicks(ticked, slow, 9)).toEqual([]);
+    });
+
+    it('defaults to four clicks without a time signature', () => {
+      expect(
+        countInClicks(timeline, buildAnchors(timeline, { bpmOverride: null, startOffsetMs: 0 }), 2),
+      ).toEqual([
+        { mediaMs: 2_000, accent: true },
+        { mediaMs: 2_500, accent: false },
+        { mediaMs: 3_000, accent: false },
+        { mediaMs: 3_500, accent: false },
+      ]);
     });
   });
 

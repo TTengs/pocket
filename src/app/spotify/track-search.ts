@@ -1,5 +1,6 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { AlphaTabService } from '../tab/alphatab.service';
 import { SpotifyApiService, SpotifyTrack } from './spotify-api.service';
 import { SpotifyPlayerService } from './spotify-player.service';
 
@@ -17,7 +18,9 @@ import { SpotifyPlayerService } from './spotify-player.service';
         [disabled]="!player.deviceId()"
         autocomplete="off"
       />
-      <button type="submit" [disabled]="!player.deviceId() || !query().trim() || busy()">Search</button>
+      <button type="submit" [disabled]="!player.deviceId() || !query().trim() || busy()">
+        Search
+      </button>
     </form>
     @if (open() && (results().length || error())) {
       <div class="results" role="listbox">
@@ -44,12 +47,37 @@ import { SpotifyPlayerService } from './spotify-player.service';
 export class TrackSearchComponent {
   private readonly api = inject(SpotifyApiService);
   protected readonly player = inject(SpotifyPlayerService);
+  private readonly tab = inject(AlphaTabService);
 
   protected readonly query = signal('');
   protected readonly results = signal<SpotifyTrack[]>([]);
   protected readonly error = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly open = signal(false);
+
+  /** The tab file the last automatic search ran for, so each file is searched at most once. */
+  private autoSearchedFor: string | null = null;
+
+  constructor() {
+    // When a tab with a known title is loaded, search Spotify for the song.
+    effect(() => {
+      const fileName = this.tab.fileName();
+      const title = this.tab.songTitle() ?? '';
+      const artist = this.tab.artist() ?? '';
+      if (!this.player.deviceId() || !fileName || !title || this.autoSearchedFor === fileName) {
+        return;
+      }
+      this.autoSearchedFor = fileName;
+      untracked(() => {
+        const current = this.player.track();
+        if (current && sameTitle(current.name, title)) {
+          return;
+        }
+        this.query.set(`${title} ${artist}`.trim());
+        void this.search();
+      });
+    });
+  }
 
   protected async search(): Promise<void> {
     const q = this.query().trim();
@@ -76,4 +104,15 @@ export class TrackSearchComponent {
     this.open.set(false);
     await this.player.playTrack(track);
   }
+}
+
+/** Compares song titles loosely, ignoring case, punctuation and "- Remastered"-style suffixes. */
+function sameTitle(a: string, b: string): boolean {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/\s+-\s+.*$|\(.*?\)|\[.*?\]/g, '')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  return norm(a) === norm(b);
 }
