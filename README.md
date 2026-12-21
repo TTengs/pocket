@@ -80,6 +80,9 @@ npm run build    # production build into dist/pocket
      own synthesiser (all tracks) at 25–150 % speed, with an optional metronome. _Mute drums_
      leaves out the drum track so you can play it yourself. Loops and count-in work here too.
      Switching back to _Spotify_ continues the recording from the cursor.
+7. **Forgot a symbol?** Press _🥁 Key_ in the top bar (or **K**) for the drum key: every
+   instrument the drum track uses, drawn as in the tab (e.g. closed vs. open hi-hat), with how
+   often it occurs. **Esc** closes it.
 
 Keyboard shortcuts (ignored while typing in a text or number field):
 
@@ -92,6 +95,7 @@ Keyboard shortcuts (ignored while typing in a text or number field):
 | B     | Pin the bar nearest to the cursor to now    |
 | T     | Tap a downbeat (tap along)                  |
 | Z     | Undo the last tap                           |
+| K     | Show / hide the drum key                    |
 
 BPM override, start offset and bar sync points are saved in `localStorage` per Spotify track + tab
 file name. Latency, volume and the practice settings (speed, count-in, metronome, mute drums) are
@@ -105,6 +109,8 @@ saved globally. B, T and Z only work in Spotify mode.
   and the Web Playback SDK wrapper (`SpotifyPlayerService`). The SDK player reports its position via
   `player_state_changed` and `getCurrentState()`, and the app interpolates between reports with
   `performance.now()`.
+- `src/app/tab/drum-key.ts` lists the drum articulations a track uses (name, staff position,
+  notehead and technique glyphs); `drum-key-panel.ts` draws them with alphaTab's Bravura font.
 - `src/app/sync/timing.ts` is a small, pure timing model. It turns the file tempo, BPM override,
   start offset and per-bar sync points into **anchors** (score position ↔ media time). It is
   fully unit tested in `timing.spec.ts`.
@@ -128,3 +134,4 @@ saved globally. B, T and Z only work in Spotify mode.
 - [x] Per-bar sync points for recordings that drift, volume, keyboard shortcuts
 - [x] Tap-to-sync (tap along to generate sync points for every bar)
 - [x] Loops, count-in, slow practice with alphaTab's synth, automatic Spotify search
+- [x] Drum key (symbol cheat sheet), room above the followed line

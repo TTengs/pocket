@@ -95,9 +95,25 @@
 }
 
 .content {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 18rem;
   min-height: 0;
+}
+
+.drum-key {
+  position: absolute;
+  top: 0.75rem;
+  right: calc(18rem + 1.5rem);
+  width: 17rem;
+  max-height: calc(100% - 1.5rem);
+  z-index: 10;
+}
+
+button.active {
+  white-space: nowrap;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .tab {

@@ -1,6 +1,7 @@
 import { Injectable, NgZone, OnDestroy, inject, signal } from '@angular/core';
 import * as alphaTab from '@coderline/alphatab';
 import { barTimesFromTicks, FlatSyncPointLike, ScoreTimeline } from '../sync/timing';
+import { buildDrumKey, DrumKeyEntry } from './drum-key';
 
 export interface TrackInfo {
   index: number;
@@ -46,6 +47,8 @@ export class AlphaTabService implements OnDestroy {
   readonly selectedTrack = signal<number | null>(null);
   /** Facts about the loaded tab needed by the timing model; set once the MIDI is generated. */
   readonly timeline = signal<ScoreTimeline | null>(null);
+  /** The drum symbols used by the selected track (empty for non-percussion tracks). */
+  readonly drumKey = signal<DrumKeyEntry[]>([]);
 
   readonly playerMode = signal<TabPlayerMode>('external');
   /** The current player is ready to play (synth: soundfont and MIDI loaded). */
@@ -90,6 +93,8 @@ export class AlphaTabService implements OnDestroy {
             resetPlaybackRangeOnClick: false,
             scrollElement,
             scrollMode: alphaTab.ScrollMode.Continuous,
+            // Keep some room above the followed system instead of pinning it to the top edge.
+            scrollOffsetY: -48,
           },
         } as alphaTab.json.SettingsJson),
     );
@@ -185,6 +190,7 @@ export class AlphaTabService implements OnDestroy {
       this.artist.set(score.artist?.trim() || null);
       this.tracks.set(tracks);
       this.selectedTrack.set(drums?.index ?? null);
+      this.updateDrumKey(drums ? score.tracks[drums.index] : undefined);
       this.loading.set(true);
       api.renderScore(score, drums ? [drums.index] : undefined);
     } catch (e) {
@@ -199,6 +205,7 @@ export class AlphaTabService implements OnDestroy {
       return;
     }
     this.selectedTrack.set(index);
+    this.updateDrumKey(track);
     this.api!.renderTracks([track]);
   }
 
@@ -230,6 +237,10 @@ export class AlphaTabService implements OnDestroy {
     fn: (e: T) => void,
   ): void {
     this.apiListeners.push((emitter as alphaTab.IEventEmitterOfT<T>).on(fn));
+  }
+
+  private updateDrumKey(track: alphaTab.model.Track | undefined): void {
+    this.drumKey.set(track?.isPercussion ? buildDrumKey(track) : []);
   }
 
   private updateTimeline(): void {

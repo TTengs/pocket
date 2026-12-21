@@ -26,6 +26,14 @@
         }
       </select>
     }
+    <button
+      type="button"
+      title="Drum key: what the symbols mean (K)"
+      [class.active]="showDrumKey()"
+      (click)="showDrumKey.set(!showDrumKey())"
+    >
+      🥁 Key
+    </button>
   </div>
 
   <div class="group grow">
@@ -132,6 +140,9 @@
 
 <main class="content">
   <app-tab-view class="tab" />
+  @if (showDrumKey()) {
+    <app-drum-key-panel class="drum-key" (closed)="showDrumKey.set(false)" />
+  }
   <aside class="panel">
     <app-practice-panel />
     @if (spotifyMode()) {

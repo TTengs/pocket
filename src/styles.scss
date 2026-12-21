@@ -17,7 +17,12 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
   font-size: 14px;
 }
 
@@ -73,4 +78,13 @@ input[type='range'] {
 
 a {
   color: var(--accent);
+}
+
+/* alphaTab's music font (copied by angular.json), used for the drum key. */
+@font-face {
+  font-family: 'Bravura';
+  src:
+    url('/alphatab/font/Bravura.woff2') format('woff2'),
+    url('/alphatab/font/Bravura.woff') format('woff');
+  font-display: block;
 }

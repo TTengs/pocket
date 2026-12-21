@@ -6,6 +6,7 @@ import { TrackSearchComponent } from '../spotify/track-search';
 import { SyncPanelComponent } from '../sync/sync-panel';
 import { SyncService } from '../sync/sync.service';
 import { AlphaTabService, SAMPLE_TABS } from '../tab/alphatab.service';
+import { DrumKeyPanelComponent } from '../tab/drum-key-panel';
 import { TabViewComponent } from '../tab/tab-view';
 import { formatMs } from '../util/format';
 import { PlaybackService } from './playback.service';
@@ -19,6 +20,7 @@ import { PracticePanelComponent } from './practice-panel';
     SyncPanelComponent,
     TrackSearchComponent,
     PracticePanelComponent,
+    DrumKeyPanelComponent,
   ],
   templateUrl: './practice.html',
   styleUrl: './practice.scss',
@@ -36,6 +38,7 @@ export class PracticeComponent {
   private readonly syncPanel = viewChild(SyncPanelComponent);
 
   protected readonly samples = SAMPLE_TABS;
+  protected readonly showDrumKey = signal(false);
   protected readonly now = signal(performance.now());
   protected readonly position = computed(() => {
     this.now();
@@ -138,6 +141,14 @@ export class PracticeComponent {
             this.sync.tap(event.timeStamp);
           }
         }
+        break;
+      case 'KeyK':
+        if (!event.repeat) {
+          this.showDrumKey.update((v) => !v);
+        }
+        break;
+      case 'Escape':
+        this.showDrumKey.set(false);
         break;
       case 'KeyZ':
         if (this.spotifyMode() && !event.repeat) {
