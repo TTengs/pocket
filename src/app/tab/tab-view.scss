@@ -1,0 +1,53 @@
+:host {
+  display: block;
+  min-height: 0;
+  height: 100%;
+}
+
+.scroll {
+  position: relative;
+  height: 100%;
+  overflow: auto;
+  padding: 1rem;
+  box-sizing: border-box;
+}
+
+.paper {
+  max-width: 1200px;
+  margin: 0 auto;
+  background: #fdfdfb;
+  color: #111;
+  border-radius: 6px;
+  min-height: 100%;
+  box-shadow: 0 2px 16px rgb(0 0 0 / 40%);
+}
+
+.empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #555;
+  pointer-events: none;
+}
+
+/* alphaTab cursor and highlight styling (elements are created by alphaTab). */
+:host ::ng-deep {
+  .at-cursor-bar {
+    background: rgb(255 214 0 / 18%);
+  }
+
+  .at-cursor-beat {
+    background: #e8590c;
+    width: 3px;
+  }
+
+  .at-highlight * {
+    fill: #e8590c;
+    stroke: #e8590c;
+  }
+
+  .at-selection div {
+    background: rgb(64 64 255 / 10%);
+  }
+}

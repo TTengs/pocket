@@ -1,0 +1,87 @@
+<header class="topbar">
+  <div class="brand">Pocket</div>
+
+  <div class="group">
+    <label class="file button" title="Open a Guitar Pro file">
+      Open tab…
+      <input type="file" accept=".gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8" (change)="onFilePicked($event)" hidden />
+    </label>
+    <select aria-label="Sample tabs" (change)="onSamplePicked($event)" [disabled]="!tab.ready()">
+      <option value="">Samples…</option>
+      @for (s of samples; track s.url) {
+        <option [value]="s.url">{{ s.name }}</option>
+      }
+    </select>
+    @if (tab.tracks().length) {
+      <select aria-label="Track" [value]="tab.selectedTrack()" (change)="onTrackPicked($event)">
+        @for (t of tab.tracks(); track t.index) {
+          <option [value]="t.index" [selected]="t.index === tab.selectedTrack()">
+            {{ t.isPercussion ? '🥁 ' : '' }}{{ t.name }}
+          </option>
+        }
+      </select>
+    }
+  </div>
+
+  <div class="group grow">
+    @if (!auth.isLoggedIn()) {
+      <button type="button" class="primary" (click)="auth.login()">Log in with Spotify</button>
+    } @else if (!player.deviceId()) {
+      <button
+        type="button"
+        class="primary"
+        (click)="player.connect()"
+        [disabled]="player.status() === 'connecting'"
+      >
+        {{ player.status() === 'connecting' ? 'Connecting…' : 'Connect player' }}
+      </button>
+    } @else {
+      <app-track-search />
+    }
+  </div>
+
+  @if (player.deviceId()) {
+    <div class="group transport">
+      <button type="button" title="Back to 2 s before bar 1" (click)="toStart()" [disabled]="!player.track()">⏮</button>
+      <button type="button" title="Back 5 s" (click)="seekBy(-5000)" [disabled]="!player.track()">−5s</button>
+      <button
+        type="button"
+        class="play"
+        [title]="player.playing() ? 'Pause' : 'Play'"
+        (click)="player.togglePlay()"
+        [disabled]="!player.track()"
+      >
+        {{ player.playing() ? '❚❚' : '▶' }}
+      </button>
+      <button type="button" title="Forward 5 s" (click)="seekBy(5000)" [disabled]="!player.track()">+5s</button>
+      <span class="time">{{ position() }} / {{ duration() }}</span>
+    </div>
+  }
+
+  @if (auth.isLoggedIn()) {
+    <button type="button" class="link" (click)="logout()">Log out</button>
+  }
+</header>
+
+@if (player.track(); as t) {
+  <div class="nowplaying">
+    @if (t.imageUrl) {
+      <img [src]="t.imageUrl" alt="" width="24" height="24" />
+    }
+    <span><strong>{{ t.name }}</strong> · {{ t.artists }}</span>
+    @if (tab.title()) {
+      <span class="muted">↔ {{ tab.title() }}</span>
+    }
+  </div>
+}
+
+@if (player.error() || tab.error(); as err) {
+  <div class="error" role="alert">{{ err }}</div>
+}
+
+<main class="content">
+  <app-tab-view class="tab" />
+  <aside class="panel">
+    <app-sync-panel />
+  </aside>
+</main>
