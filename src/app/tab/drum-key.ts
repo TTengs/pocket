@@ -18,11 +18,24 @@ export interface ArticulationLike {
   techniqueSymbolPlacement: number;
 }
 
+export interface NoteLike {
+  percussionArticulation: number;
+  isGhost?: boolean;
+  /** alphaTab's `AccentuationType`: 0 none, 1 accent, 2 heavy accent, 3 tenuto. */
+  accentuated?: number;
+  isStaccato?: boolean;
+}
+
+export interface BeatLike {
+  notes: NoteLike[];
+  /** alphaTab's `GraceType`: 0 none, anything else is a grace note (flam, drag). */
+  graceType?: number;
+  tremoloPicking?: unknown;
+}
+
 export interface PercussionTrackLike {
   percussionArticulations: ArticulationLike[];
-  staves: {
-    bars: { voices: { beats: { notes: { percussionArticulation: number }[] }[] }[] }[];
-  }[];
+  staves: { bars: { voices: { beats: BeatLike[] }[] }[] }[];
 }
 
 export type TechniquePlacement = 'above' | 'inside' | 'below';
@@ -150,18 +163,9 @@ export function articulationName(a: ArticulationLike): string {
 /** The articulations used in the track, ordered top to bottom as on the staff. */
 export function buildDrumKey(track: PercussionTrackLike): DrumKeyEntry[] {
   const counts = new Map<number, number>();
-  for (const staff of track.staves) {
-    for (const bar of staff.bars) {
-      for (const voice of bar.voices) {
-        for (const beat of voice.beats) {
-          for (const note of beat.notes) {
-            counts.set(
-              note.percussionArticulation,
-              (counts.get(note.percussionArticulation) ?? 0) + 1,
-            );
-          }
-        }
-      }
+  for (const beat of beatsOf(track)) {
+    for (const note of beat.notes) {
+      counts.set(note.percussionArticulation, (counts.get(note.percussionArticulation) ?? 0) + 1);
     }
   }
   const entries: DrumKeyEntry[] = [];
@@ -181,6 +185,95 @@ export function buildDrumKey(track: PercussionTrackLike): DrumKeyEntry[] {
     });
   }
   return entries.sort((x, y) => x.staffLine - y.staffLine || x.name.localeCompare(y.name));
+}
+
+export type MarkingKind = 'ghost' | 'accent' | 'heavy-accent' | 'staccato' | 'roll' | 'grace';
+
+export interface MarkingEntry {
+  kind: MarkingKind;
+  name: string;
+  description: string;
+  /** How many notes (or beats, for rolls and grace notes) carry the marking. */
+  count: number;
+  /** The instruments it is used on, in staff order. */
+  instruments: string[];
+}
+
+const MARKINGS: { kind: MarkingKind; name: string; description: string }[] = [
+  { kind: 'ghost', name: 'Ghost note', description: 'In brackets: play it very softly.' },
+  {
+    kind: 'accent',
+    name: 'Accent',
+    description:
+      'Play it louder. It sits above the beat, so it can belong to a lower drum on that beat.',
+  },
+  {
+    kind: 'heavy-accent',
+    name: 'Heavy accent',
+    description: 'Play it as hard as you can. Also placed above the beat.',
+  },
+  {
+    kind: 'staccato',
+    name: 'Staccato / choke',
+    description: 'Short: stop the sound right away, e.g. grab the cymbal.',
+  },
+  {
+    kind: 'roll',
+    name: 'Roll',
+    description:
+      'Slashes through the stem: fill the note with fast strokes (more slashes, faster).',
+  },
+  {
+    kind: 'grace',
+    name: 'Flam / grace note',
+    description: 'A small note just before the main hit, played softly with the other hand.',
+  },
+];
+
+/** The note and beat markings (ghost notes, accents, …) used in the track. */
+export function buildMarkings(track: PercussionTrackLike): MarkingEntry[] {
+  const found = new Map<MarkingKind, { count: number; lines: Map<string, number> }>();
+  const add = (kind: MarkingKind, notes: NoteLike[], count = notes.length) => {
+    const entry = found.get(kind) ?? { count: 0, lines: new Map<string, number>() };
+    entry.count += count;
+    for (const note of notes) {
+      const a = resolveArticulation(track, note.percussionArticulation);
+      if (a) {
+        entry.lines.set(articulationName(a), a.staffLine);
+      }
+    }
+    found.set(kind, entry);
+  };
+  for (const beat of beatsOf(track)) {
+    for (const note of beat.notes) {
+      if (note.isGhost) add('ghost', [note]);
+      if (note.accentuated === 1) add('accent', [note]);
+      if (note.accentuated === 2) add('heavy-accent', [note]);
+      if (note.isStaccato) add('staccato', [note]);
+    }
+    if (beat.notes.length && beat.tremoloPicking) add('roll', beat.notes, 1);
+    if (beat.notes.length && beat.graceType) add('grace', beat.notes, 1);
+  }
+  return MARKINGS.flatMap((m) => {
+    const entry = found.get(m.kind);
+    if (!entry) {
+      return [];
+    }
+    const instruments = [...entry.lines]
+      .sort(([a, x], [b, y]) => x - y || a.localeCompare(b))
+      .map(([name]) => name);
+    return [{ ...m, count: entry.count, instruments }];
+  });
+}
+
+function* beatsOf(track: PercussionTrackLike): Iterable<BeatLike> {
+  for (const staff of track.staves) {
+    for (const bar of staff.bars) {
+      for (const voice of bar.voices) {
+        yield* voice.beats;
+      }
+    }
+  }
 }
 
 /**

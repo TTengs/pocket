@@ -1,4 +1,11 @@
-import { ArticulationLike, buildDrumKey, ledgerLines, PercussionTrackLike } from './drum-key';
+import {
+  ArticulationLike,
+  BeatLike,
+  buildDrumKey,
+  buildMarkings,
+  ledgerLines,
+  PercussionTrackLike,
+} from './drum-key';
 
 function art(
   id: number,
@@ -79,6 +86,57 @@ describe('buildDrumKey', () => {
   it('names unknown articulations after their element type and MIDI note', () => {
     const key = buildDrumKey(track([art(70, 'Maraca', -12)], [[0]]));
     expect(key[0].name).toBe('Maraca (70)');
+  });
+});
+
+describe('buildMarkings', () => {
+  const kit = [
+    art(57, 'Crash Medium', -1, { noteHeadDefault: 0xe0f8 }),
+    art(38, 'Snare', 3),
+    art(36, 'Kick Drum', 7),
+  ];
+  const withBeats = (beats: BeatLike[]): PercussionTrackLike => ({
+    percussionArticulations: kit,
+    staves: [{ bars: [{ voices: [{ beats }] }] }],
+  });
+
+  it('lists the used markings in a fixed order with counts and instruments', () => {
+    const marks = buildMarkings(
+      withBeats([
+        { notes: [{ percussionArticulation: 2, accentuated: 1 }, { percussionArticulation: 0 }] },
+        { notes: [{ percussionArticulation: 1, isGhost: true }] },
+        { notes: [{ percussionArticulation: 0, isGhost: true }] },
+        { notes: [{ percussionArticulation: 0, isGhost: true }] },
+        { notes: [{ percussionArticulation: 1, accentuated: 2 }] },
+      ]),
+    );
+    expect(marks.map((m) => [m.kind, m.count, m.instruments])).toEqual([
+      ['ghost', 3, ['Crash (medium)', 'Snare']],
+      ['accent', 1, ['Kick']],
+      ['heavy-accent', 1, ['Snare']],
+    ]);
+  });
+
+  it('counts rolls and grace notes per beat', () => {
+    const marks = buildMarkings(
+      withBeats([
+        {
+          tremoloPicking: {},
+          notes: [{ percussionArticulation: 1 }, { percussionArticulation: 2 }],
+        },
+        { graceType: 2, notes: [{ percussionArticulation: 1 }] },
+        { graceType: 0, notes: [{ percussionArticulation: 1, isStaccato: true }] },
+      ]),
+    );
+    expect(marks.map((m) => [m.kind, m.count, m.instruments])).toEqual([
+      ['staccato', 1, ['Snare']],
+      ['roll', 1, ['Snare', 'Kick']],
+      ['grace', 1, ['Snare']],
+    ]);
+  });
+
+  it('is empty for a track without markings', () => {
+    expect(buildMarkings(withBeats([{ notes: [{ percussionArticulation: 1 }] }]))).toEqual([]);
   });
 });
 

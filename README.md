@@ -82,7 +82,8 @@ npm run build    # production build into dist/pocket
      Switching back to _Spotify_ continues the recording from the cursor.
 7. **Forgot a symbol?** Press _🥁 Key_ in the top bar (or **K**) for the drum key: every
    instrument the drum track uses, drawn as in the tab (e.g. closed vs. open hi-hat), with how
-   often it occurs. **Esc** closes it.
+   often it occurs. Below that it explains the markings the track uses (ghost notes in brackets,
+   accents, chokes, rolls, flams) and which drums they're on. **Esc** closes it.
 
 Keyboard shortcuts (ignored while typing in a text or number field):
 

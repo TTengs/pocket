@@ -1,7 +1,7 @@
 import { Injectable, NgZone, OnDestroy, inject, signal } from '@angular/core';
 import * as alphaTab from '@coderline/alphatab';
 import { barTimesFromTicks, FlatSyncPointLike, ScoreTimeline } from '../sync/timing';
-import { buildDrumKey, DrumKeyEntry } from './drum-key';
+import { buildDrumKey, buildMarkings, DrumKeyEntry, MarkingEntry } from './drum-key';
 
 export interface TrackInfo {
   index: number;
@@ -49,6 +49,7 @@ export class AlphaTabService implements OnDestroy {
   readonly timeline = signal<ScoreTimeline | null>(null);
   /** The drum symbols used by the selected track (empty for non-percussion tracks). */
   readonly drumKey = signal<DrumKeyEntry[]>([]);
+  readonly drumMarkings = signal<MarkingEntry[]>([]);
 
   readonly playerMode = signal<TabPlayerMode>('external');
   /** The current player is ready to play (synth: soundfont and MIDI loaded). */
@@ -240,7 +241,9 @@ export class AlphaTabService implements OnDestroy {
   }
 
   private updateDrumKey(track: alphaTab.model.Track | undefined): void {
-    this.drumKey.set(track?.isPercussion ? buildDrumKey(track) : []);
+    const drums = track?.isPercussion ? track : undefined;
+    this.drumKey.set(drums ? buildDrumKey(drums) : []);
+    this.drumMarkings.set(drums ? buildMarkings(drums) : []);
   }
 
   private updateTimeline(): void {
