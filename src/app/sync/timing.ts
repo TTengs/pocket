@@ -7,9 +7,10 @@
  * - reported ms: position reported by the Spotify player. It differs from media ms by the
  *                global latency offset (e.g. Bluetooth delay).
  *
- * The mapping is a piecewise-linear list of anchors. Today there are only two (bar 1 and the
- * end of the song, derived from BPM and start offset), but per-bar tap points can be inserted
- * later via `buildAnchors(..., taps)` without changing anything downstream.
+ * The mapping is a piecewise-linear list of anchors: bar 1 (start offset), any number of bar sync
+ * points pinned by the user (e.g. where a live recording drifts away from the tab), and the end
+ * of the song extrapolated with the effective BPM. alphaTab interpolates linearly in synth time
+ * between sync points, which is exactly what `scoreToMedia` does here.
  *
  * This module has no runtime dependency on alphaTab or Angular so it can be unit tested in isolation.
  */
@@ -30,8 +31,16 @@ export interface Anchor extends BarRef {
   mediaMs: number;
 }
 
-/** A user-provided sync point (e.g. from a future tap-to-sync feature). */
+/** A user-provided anchor between the start and the end of the song. */
 export type TapPoint = Anchor;
+
+/** One played bar (repeats are played, and listed, more than once) in score time. */
+export interface BarTime {
+  barIndex: number;
+  barOccurrence: number;
+  startMs: number;
+  endMs: number;
+}
 
 /** Facts about the loaded tab needed for the mapping. */
 export interface ScoreTimeline {
@@ -41,6 +50,15 @@ export interface ScoreTimeline {
   scoreEndMs: number;
   /** Bar reference of the very end of the tab (last played bar, position 1). */
   end: BarRef;
+  /** All played bars in playback order. */
+  bars: BarTime[];
+}
+
+/** The user's statement "this bar starts at this point in the recording". Persisted per song. */
+export interface BarSyncPoint {
+  barIndex: number;
+  barOccurrence: number;
+  mediaMs: number;
 }
 
 /** Per-song settings chosen by the user. */
@@ -49,6 +67,17 @@ export interface SongSyncSettings {
   bpmOverride: number | null;
   /** Where bar 1 starts in the recording, in ms. */
   startOffsetMs: number;
+  /** Bars pinned to a point in the recording, for recordings that drift from the tab. */
+  syncPoints?: BarSyncPoint[];
+}
+
+/** Tick range and tempo changes of a played bar, as found in alphaTab's `tickCache.masterBars`. */
+export interface BarTicks {
+  barIndex: number;
+  start: number;
+  end: number;
+  /** Absolute tick positions inside `start..end`. */
+  tempoChanges: readonly { tick: number; tempo: number }[];
 }
 
 /** alphaTab's `FlatSyncPoint` shape (kept structural so this module stays dependency free). */
@@ -63,6 +92,9 @@ export const MIN_BPM = 20;
 export const MAX_BPM = 400;
 export const LATENCY_MIN_MS = -500;
 export const LATENCY_MAX_MS = 500;
+
+/** MIDI ticks per quarter note used by alphaTab. */
+export const TICKS_PER_QUARTER = 960;
 
 const START: BarRef = { barIndex: 0, barOccurrence: 0, barPosition: 0 };
 
@@ -126,6 +158,159 @@ export function buildAnchors(
     });
   }
   return anchors;
+}
+
+/**
+ * Computes the score time of every played bar from alphaTab's tick lookup, honouring tempo changes
+ * the same way alphaTab's MIDI generator accumulates its synth time.
+ */
+export function barTimesFromTicks(bars: readonly BarTicks[], initialBpm: number): BarTime[] {
+  const occurrences = new Map<number, number>();
+  const result: BarTime[] = [];
+  let tempo = initialBpm > 0 ? initialBpm : 120;
+  let ms = 0;
+  for (const bar of bars) {
+    const occurrence = occurrences.get(bar.barIndex) ?? 0;
+    occurrences.set(bar.barIndex, occurrence + 1);
+    const startMs = ms;
+    let tick = bar.start;
+    const changes = [...bar.tempoChanges].sort((a, b) => a.tick - b.tick);
+    for (const change of changes) {
+      const at = Math.min(Math.max(change.tick, tick), bar.end);
+      ms += ticksToMs(at - tick, tempo);
+      tick = at;
+      if (change.tempo > 0) {
+        tempo = change.tempo;
+      }
+    }
+    ms += ticksToMs(bar.end - tick, tempo);
+    result.push({ barIndex: bar.barIndex, barOccurrence: occurrence, startMs, endMs: ms });
+  }
+  return result;
+}
+
+function ticksToMs(ticks: number, bpm: number): number {
+  return (ticks * 60_000) / (bpm * TICKS_PER_QUARTER);
+}
+
+/** The played bar whose start is closest to the given score time. */
+export function nearestBar(timeline: ScoreTimeline, scoreMs: number): BarTime | null {
+  let best: BarTime | null = null;
+  for (const bar of timeline.bars) {
+    if (!best || Math.abs(bar.startMs - scoreMs) < Math.abs(best.startMs - scoreMs)) {
+      best = bar;
+    }
+  }
+  return best;
+}
+
+/** The occurrence of a (0-based) bar index closest to the given score time, for repeated bars. */
+export function findBar(
+  timeline: ScoreTimeline,
+  barIndex: number,
+  nearScoreMs: number,
+): BarTime | null {
+  let best: BarTime | null = null;
+  for (const bar of timeline.bars) {
+    if (bar.barIndex !== barIndex) {
+      continue;
+    }
+    if (!best || Math.abs(bar.startMs - nearScoreMs) < Math.abs(best.startMs - nearScoreMs)) {
+      best = bar;
+    }
+  }
+  return best;
+}
+
+/** Turns persisted bar sync points into anchors. Points for bars missing from the tab are skipped. */
+export function syncPointsToTaps(
+  timeline: ScoreTimeline,
+  points: readonly BarSyncPoint[],
+): TapPoint[] {
+  const taps: TapPoint[] = [];
+  for (const p of points) {
+    const bar = timeline.bars.find(
+      (b) => b.barIndex === p.barIndex && b.barOccurrence === p.barOccurrence,
+    );
+    if (bar && Number.isFinite(p.mediaMs)) {
+      taps.push({
+        barIndex: bar.barIndex,
+        barOccurrence: bar.barOccurrence,
+        barPosition: 0,
+        scoreMs: bar.startMs,
+        mediaMs: p.mediaMs,
+      });
+    }
+  }
+  return taps;
+}
+
+/**
+ * Adds a sync point, replacing an existing one for the same bar occurrence. With a timeline, older
+ * points that contradict the new one (an earlier bar at a later time or vice versa) are dropped,
+ * so the newest statement wins instead of being ignored by `buildAnchors`.
+ */
+export function upsertSyncPoint(
+  points: readonly BarSyncPoint[],
+  point: BarSyncPoint,
+  timeline?: ScoreTimeline,
+): BarSyncPoint[] {
+  const startOf = (p: BarSyncPoint) =>
+    timeline?.bars.find((b) => b.barIndex === p.barIndex && b.barOccurrence === p.barOccurrence)
+      ?.startMs;
+  const newStart = startOf(point);
+  const consistent = (p: BarSyncPoint) => {
+    const start = startOf(p);
+    if (newStart === undefined || start === undefined) {
+      return true;
+    }
+    return (
+      (start < newStart && p.mediaMs < point.mediaMs) ||
+      (start > newStart && p.mediaMs > point.mediaMs)
+    );
+  };
+  const order = (p: BarSyncPoint) => startOf(p) ?? p.barIndex;
+  return [
+    ...points.filter(
+      (p) =>
+        (p.barIndex !== point.barIndex || p.barOccurrence !== point.barOccurrence) && consistent(p),
+    ),
+    point,
+  ].sort(
+    (a, b) => order(a) - order(b) || a.barIndex - b.barIndex || a.barOccurrence - b.barOccurrence,
+  );
+}
+
+/** Validates sync points read from storage. */
+export function sanitizeSyncPoints(value: unknown): BarSyncPoint[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .filter(
+      (p): p is BarSyncPoint =>
+        !!p &&
+        Number.isInteger(p.barIndex) &&
+        p.barIndex >= 0 &&
+        Number.isInteger(p.barOccurrence) &&
+        p.barOccurrence >= 0 &&
+        Number.isFinite(p.mediaMs),
+    )
+    .map((p) => ({
+      barIndex: p.barIndex,
+      barOccurrence: p.barOccurrence,
+      mediaMs: Math.round(p.mediaMs),
+    }));
+}
+
+/** The tempo the recording is played at between two anchors, relative to the file tempo. */
+export function segmentBpm(from: Anchor, to: Anchor, fileBpm: number): number | null {
+  const media = to.mediaMs - from.mediaMs;
+  const score = to.scoreMs - from.scoreMs;
+  if (!(media > 0) || !(score > 0) || !(fileBpm > 0)) {
+    return null;
+  }
+  return (fileBpm * score) / media;
 }
 
 /** Converts anchors into alphaTab flat sync points (`score.applyFlatSyncPoints`). */

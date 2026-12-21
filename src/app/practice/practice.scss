@@ -42,6 +42,17 @@
     color: var(--muted);
     min-width: 6.5rem;
   }
+
+  .volume {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+
+    input {
+      width: 6rem;
+      accent-color: var(--accent);
+    }
+  }
 }
 
 .nowplaying {

@@ -42,19 +42,36 @@ npm run build    # production build into dist/pocket
 2. **Log in with Spotify**, then press **Connect player**. This creates a "Pocket" device in the
    browser and transfers playback to it.
 3. **Search** for the song and pick a result to start playing it. Use the transport buttons to
-   play/pause, jump ±5 s, or go back to just before bar 1.
+   play/pause, jump ±5 s, or go back to just before bar 1. The volume slider sets the Spotify
+   player's volume (saved globally).
 4. **Sync the cursor** in the right-hand panel:
    - **BPM**: defaults to the tempo in the Guitar Pro file. Type a value to override it if the
      recording is faster or slower than the tab. Use *reset* to go back to the file tempo.
    - **Start offset**: where bar 1 begins in the recording, in ms. The quickest way to set it is to
      pause exactly on the first beat of bar 1 and press *Set to current position*, then fine-tune it
      with the ±10/±100 buttons.
+   - **Bar sync points**: live recordings rarely stay exactly on the grid. If the cursor is right at
+     first but drifts later (e.g. the band stretches a break), pause on the first beat of the bar
+     where it went off and press *Pin bar N to current position* (or press **B** while playing). The
+     bar nearest to the cursor is used unless you type a bar number. Bars before the pin keep their
+     timing, and the tempo between pins is derived from the pinned times. Each pin can be
+     fine-tuned in ms, replayed (▶) or removed (✕); the list also shows the tempo the band played
+     before each pin.
    - **Latency**: a global −500…+500 ms compensation for audio output delay (e.g. Bluetooth
      headphones). Positive values hold the cursor back.
 5. **Click any beat** in the tab to seek Spotify to that point.
 
-BPM override and start offset are saved in `localStorage` per Spotify track + tab file name.
-Latency is saved globally.
+Keyboard shortcuts (ignored while typing in a text or number field):
+
+| Key       | Action                                   |
+| --------- | ---------------------------------------- |
+| Space     | Play / pause                             |
+| ← / →     | Seek −5 s / +5 s                         |
+| Home      | Back to 2 s before bar 1                 |
+| B         | Pin the bar nearest to the cursor to now |
+
+BPM override, start offset and bar sync points are saved in `localStorage` per Spotify track + tab
+file name. Latency and volume are saved globally.
 
 ## How it works
 
@@ -65,7 +82,7 @@ Latency is saved globally.
   `player_state_changed` and `getCurrentState()`, and the app interpolates between reports with
   `performance.now()`.
 - `src/app/sync/timing.ts` is a small, pure timing model. It turns the file tempo, BPM override,
-  start offset and (later) per-bar tap points into **anchors** (score position ↔ media time). It is
+  start offset and per-bar sync points into **anchors** (score position ↔ media time). It is
   fully unit tested in `timing.spec.ts`.
 - `src/app/sync/sync.service.ts` implements alphaTab's `IExternalMediaHandler` on top of Spotify,
   applies the anchors as alphaTab sync points, and pushes the latency-corrected Spotify position to
@@ -79,4 +96,5 @@ Latency is saved globally.
 - [x] Phase 1: tab rendering
 - [x] Phase 2: Spotify playback
 - [x] Phase 3: cursor sync with manual BPM, start offset and latency
-- [ ] Tap-to-sync per-bar sync points (the timing model already accepts tap anchors)
+- [x] Per-bar sync points for recordings that drift, volume, keyboard shortcuts
+- [ ] Tap-to-sync (tap along to generate sync points for every bar)

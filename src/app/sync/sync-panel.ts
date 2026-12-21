@@ -1,11 +1,20 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { SpotifyPlayerService } from '../spotify/spotify-player.service';
 import { AlphaTabService } from '../tab/alphatab.service';
 import { formatMs } from '../util/format';
 import { SyncService } from './sync.service';
-import { LATENCY_MAX_MS, LATENCY_MIN_MS, MAX_BPM, MIN_BPM } from './timing';
+import {
+  BarSyncPoint,
+  LATENCY_MAX_MS,
+  LATENCY_MIN_MS,
+  MAX_BPM,
+  MIN_BPM,
+  mediaToReported,
+} from './timing';
 
-/** Controls for the timing model: BPM override, start offset and latency. */
+const PREROLL_MS = 2_000;
+
+/** Controls for the timing model: BPM override, start offset, bar sync points and latency. */
 @Component({
   selector: 'app-sync-panel',
   template: `
@@ -63,8 +72,86 @@ import { LATENCY_MAX_MS, LATENCY_MIN_MS, MAX_BPM, MIN_BPM } from './timing';
     </section>
 
     <section>
+      <h3>Bar sync points</h3>
+      <p class="hint">
+        If the band drifts from the tab, pause on the first beat of the bar where it went off and
+        pin that bar. Bars before it keep their timing.
+      </p>
+      <label class="row">
+        <span>Bar</span>
+        <input
+          type="number"
+          min="1"
+          step="1"
+          [placeholder]="cursorBarNumber() ?? '–'"
+          [value]="barInput() ?? ''"
+          (change)="onBarInput($any($event.target).value)"
+        />
+      </label>
+      <button
+        type="button"
+        class="primary wide"
+        [disabled]="!player.track() || !tab.timeline()"
+        (click)="pin()"
+        title="Shortcut: B (pins the bar nearest to the cursor)"
+      >
+        Pin bar {{ barInput() ?? cursorBarNumber() ?? '' }} to current position
+      </button>
+      @if (sync.syncPointRows().length) {
+        <ul class="points">
+          @for (
+            row of sync.syncPointRows();
+            track row.point.barIndex + '.' + row.point.barOccurrence
+          ) {
+            <li [class.inactive]="!row.active">
+              <span
+                class="bar"
+                [title]="
+                  row.active ? '' : 'Ignored: conflicts with the start offset or another point'
+                "
+              >
+                Bar {{ row.barNumber
+                }}{{ row.repeated ? ' (' + (row.point.barOccurrence + 1) + '×)' : '' }}
+              </span>
+              <input
+                type="number"
+                step="10"
+                aria-label="Time in ms"
+                [value]="row.point.mediaMs"
+                (change)="sync.setSyncPointTime(row.point, +$any($event.target).value)"
+              />
+              <button
+                type="button"
+                class="link"
+                title="Play from 2 s before this bar"
+                (click)="jumpTo(row.point)"
+              >
+                ▶
+              </button>
+              <button
+                type="button"
+                class="link"
+                title="Remove"
+                (click)="sync.removeSyncPoint(row.point)"
+              >
+                ✕
+              </button>
+              <span class="meta">
+                {{ format(row.point.mediaMs)
+                }}{{ row.bpmBefore ? ' · ' + row.bpmBefore.toFixed(1) + ' BPM before' : '' }}
+              </span>
+            </li>
+          }
+        </ul>
+        <button type="button" class="link" (click)="sync.clearSyncPoints()">Clear all</button>
+      }
+    </section>
+
+    <section>
       <h3>Latency</h3>
-      <p class="hint">Global audio delay compensation (e.g. Bluetooth). Positive holds the cursor back.</p>
+      <p class="hint">
+        Global audio delay compensation (e.g. Bluetooth). Positive holds the cursor back.
+      </p>
       <input
         type="range"
         class="wide"
@@ -110,10 +197,32 @@ export class SyncPanelComponent {
   protected readonly latencyMax = LATENCY_MAX_MS;
   protected readonly nudges = [-100, -10, 10, 100];
 
+  protected readonly barInput = signal<number | null>(null);
+  protected readonly cursorBarNumber = computed(() => {
+    const bar = this.sync.cursorBar();
+    return bar ? bar.barIndex + 1 : null;
+  });
+  protected readonly format = formatMs;
+
   protected readonly tabEnd = computed(() => {
     const end = this.sync.anchors().at(-1);
     return end ? formatMs(end.mediaMs) : '–';
   });
+
+  protected onBarInput(value: string): void {
+    const n = Number(value);
+    this.barInput.set(value.trim() !== '' && Number.isInteger(n) && n >= 1 ? n : null);
+  }
+
+  protected pin(): void {
+    if (this.sync.addSyncPointAtCurrent(this.barInput())) {
+      this.barInput.set(null);
+    }
+  }
+
+  protected jumpTo(point: BarSyncPoint): void {
+    void this.player.seek(mediaToReported(point.mediaMs - PREROLL_MS, this.sync.latencyMs()));
+  }
 
   protected onBpm(value: string): void {
     const bpm = value.trim() === '' ? null : Number(value);

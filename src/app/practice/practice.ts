@@ -17,6 +17,10 @@ const PREROLL_MS = 2_000;
   imports: [TabViewComponent, SyncPanelComponent, TrackSearchComponent],
   templateUrl: './practice.html',
   styleUrl: './practice.scss',
+  host: {
+    '(document:keydown)': 'onKeydown($event)',
+    '(document:keyup)': 'onKeyup($event)',
+  },
 })
 export class PracticeComponent {
   protected readonly auth = inject(SpotifyAuthService);
@@ -30,6 +34,7 @@ export class PracticeComponent {
     this.now();
     return formatMs(this.player.positionNow(), false);
   });
+  protected readonly volumePercent = computed(() => Math.round(this.player.volume() * 100));
   protected readonly duration = computed(() => formatMs(this.player.durationMs(), false));
 
   constructor() {
@@ -64,11 +69,81 @@ export class PracticeComponent {
   }
 
   protected toStart(): void {
-    void this.player.seek(mediaToReported(this.sync.startOffsetMs() - PREROLL_MS, this.sync.latencyMs()));
+    void this.player.seek(
+      mediaToReported(this.sync.startOffsetMs() - PREROLL_MS, this.sync.latencyMs()),
+    );
+  }
+
+  protected onVolume(value: string): void {
+    void this.player.setVolume(Number(value) / 100);
+  }
+
+  /** Keyboard shortcuts: Space play/pause, ←/→ seek 5 s, Home to start, B pin the nearest bar. */
+  protected onKeydown(event: KeyboardEvent): void {
+    if (event.ctrlKey || event.metaKey || event.altKey || isEditable(event.target)) {
+      return;
+    }
+    const hasTrack = this.player.track() !== null;
+    switch (event.code) {
+      case 'Space':
+        // Also stops the page from scrolling and a focused button from being "clicked".
+        event.preventDefault();
+        if (hasTrack && !event.repeat) {
+          void this.player.togglePlay();
+        }
+        break;
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        if (hasTrack && !isRange(event.target)) {
+          event.preventDefault();
+          this.seekBy(event.code === 'ArrowLeft' ? -5_000 : 5_000);
+        }
+        break;
+      case 'Home':
+        if (hasTrack) {
+          event.preventDefault();
+          this.toStart();
+        }
+        break;
+      case 'KeyB':
+        if (hasTrack && !event.repeat) {
+          this.sync.addSyncPointAtCurrent();
+        }
+        break;
+    }
+  }
+
+  protected onKeyup(event: KeyboardEvent): void {
+    // Buttons activate on Space keyup; the keydown handler already toggled playback.
+    if (event.code === 'Space' && !isEditable(event.target)) {
+      event.preventDefault();
+    }
   }
 
   protected logout(): void {
     this.player.disconnect();
     this.auth.logout();
   }
+}
+
+/** Elements where keys must keep their normal meaning (typing, choosing an option). */
+function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (
+    target.isContentEditable ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  ) {
+    return true;
+  }
+  return (
+    target instanceof HTMLInputElement &&
+    !['range', 'checkbox', 'radio', 'button'].includes(target.type)
+  );
+}
+
+function isRange(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement && target.type === 'range';
 }

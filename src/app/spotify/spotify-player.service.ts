@@ -6,6 +6,14 @@ import { SpotifyAuthService } from './spotify-auth.service';
 const SDK_URL = 'https://sdk.scdn.co/spotify-player.js';
 /** How often to ask the SDK for the authoritative position while playing. */
 const POLL_INTERVAL_MS = 1_000;
+const VOLUME_KEY = 'pocket.volume';
+const DEFAULT_VOLUME = 0.8;
+
+function readVolume(): number {
+  const raw = localStorage.getItem(VOLUME_KEY);
+  const v = raw === null ? Number.NaN : Number(raw);
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : DEFAULT_VOLUME;
+}
 
 export type PlayerStatus = 'idle' | 'connecting' | 'ready' | 'error';
 
@@ -60,6 +68,8 @@ export class SpotifyPlayerService implements OnDestroy {
   readonly track = signal<SpotifyTrack | null>(null);
   readonly paused = signal(true);
   readonly durationMs = signal(0);
+  /** Player volume 0..1, persisted globally. */
+  readonly volume = signal(readVolume());
   /** Last position reported by the SDK and the `performance.now()` time it was observed. */
   private readonly lastPosition = signal({ positionMs: 0, at: 0 });
   readonly playing = computed(() => !this.paused() && this.track() !== null);
@@ -81,7 +91,7 @@ export class SpotifyPlayerService implements OnDestroy {
       await loadSdk();
       const player = new window.Spotify.Player({
         name: 'Pocket',
-        volume: 0.8,
+        volume: this.volume(),
         getOAuthToken: (cb) => {
           this.auth.getAccessToken().then((token) => token && cb(token));
         },
@@ -163,7 +173,10 @@ export class SpotifyPlayerService implements OnDestroy {
   }
 
   async setVolume(volume: number): Promise<void> {
-    await this.player?.setVolume(Math.min(1, Math.max(0, volume)));
+    const v = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : DEFAULT_VOLUME;
+    this.volume.set(v);
+    localStorage.setItem(VOLUME_KEY, String(v));
+    await this.player?.setVolume(v);
   }
 
   disconnect(): void {

@@ -1,16 +1,34 @@
-import { DestroyRef, Injectable, NgZone, computed, effect, inject, signal, untracked } from '@angular/core';
+import {
+  DestroyRef,
+  Injectable,
+  NgZone,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
 import type * as alphaTab from '@coderline/alphatab';
 import { SpotifyPlayerService } from '../spotify/spotify-player.service';
 import { AlphaTabService } from '../tab/alphatab.service';
 import {
   Anchor,
+  BarSyncPoint,
+  BarTime,
   SongSyncSettings,
   TapPoint,
   buildAnchors,
   clampLatency,
   effectiveBpm,
+  findBar,
   isValidBpm,
   mediaToReported,
+  mediaToScore,
+  nearestBar,
+  sanitizeSyncPoints,
+  segmentBpm,
+  syncPointsToTaps,
+  upsertSyncPoint,
   reportedToMedia,
   scoreToMedia,
   songSettingsKey,
@@ -25,7 +43,24 @@ const END_GUARD_MS = 30;
 const USER_SEEK_WINDOW_MS = 1_500;
 const LATENCY_KEY = 'pocket.latencyMs';
 
-const DEFAULT_SONG_SETTINGS: SongSyncSettings = { bpmOverride: null, startOffsetMs: 0 };
+const DEFAULT_SONG_SETTINGS: SongSyncSettings = {
+  bpmOverride: null,
+  startOffsetMs: 0,
+  syncPoints: [],
+};
+
+/** A bar sync point as shown in the UI. */
+export interface SyncPointRow {
+  point: BarSyncPoint;
+  /** 1-based bar number. */
+  barNumber: number;
+  /** Whether the bar is played more than once (repeats), so the occurrence matters. */
+  repeated: boolean;
+  /** Tempo of the recording between the previous anchor and this one. */
+  bpmBefore: number | null;
+  /** Whether the point is used; points for bars missing from the tab are ignored. */
+  active: boolean;
+}
 
 /**
  * Bridges Spotify playback and the alphaTab cursor.
@@ -46,8 +81,14 @@ export class SyncService {
   readonly latencyMs = signal(clampLatency(Number(localStorage.getItem(LATENCY_KEY) ?? 0)));
   readonly bpmOverride = signal<number | null>(null);
   readonly startOffsetMs = signal(0);
-  /** Reserved for a future tap-to-sync feature; inserted between the start and end anchors. */
-  readonly taps = signal<TapPoint[]>([]);
+  /** Bars pinned to a point in the recording (per song), for recordings that drift from the tab. */
+  readonly syncPoints = signal<BarSyncPoint[]>([]);
+  readonly taps = computed<TapPoint[]>(() => {
+    const timeline = this.tab.timeline();
+    return timeline ? syncPointsToTaps(timeline, this.syncPoints()) : [];
+  });
+  /** The played bar nearest to the cursor; updated by the position loop. */
+  readonly cursorBar = signal<BarTime | null>(null);
 
   readonly fileBpm = computed(() => this.tab.timeline()?.fileBpm ?? null);
   readonly effectiveBpm = computed(() => {
@@ -72,6 +113,27 @@ export class SyncService {
       { bpmOverride: this.bpmOverride(), startOffsetMs: this.startOffsetMs() },
       this.taps(),
     );
+  });
+
+  readonly syncPointRows = computed<SyncPointRow[]>(() => {
+    const timeline = this.tab.timeline();
+    const anchors = this.anchors();
+    const fileBpm = timeline?.fileBpm ?? 0;
+    return this.syncPoints().map((point) => {
+      const i = anchors.findIndex(
+        (a, n) => n > 0 && a.barIndex === point.barIndex && a.barOccurrence === point.barOccurrence,
+      );
+      return {
+        point,
+        barNumber: point.barIndex + 1,
+        repeated:
+          point.barOccurrence > 0 ||
+          (timeline?.bars.some((b) => b.barIndex === point.barIndex && b.barOccurrence > 0) ??
+            false),
+        bpmBefore: i > 0 ? segmentBpm(anchors[i - 1], anchors[i], fileBpm) : null,
+        active: i > 0,
+      };
+    });
   });
 
   private loopTimer: ReturnType<typeof setInterval> | null = null;
@@ -106,6 +168,7 @@ export class SyncService {
       const settings: SongSyncSettings = {
         bpmOverride: this.bpmOverride(),
         startOffsetMs: this.startOffsetMs(),
+        syncPoints: this.syncPoints(),
       };
       if (key) {
         localStorage.setItem(key, JSON.stringify(settings));
@@ -182,6 +245,60 @@ export class SyncService {
     this.latencyMs.set(clampLatency(Math.round(ms)));
   }
 
+  /**
+   * Pins the start of a bar to the current position. Without a bar number the bar nearest to the
+   * cursor is used; with one (1-based) the occurrence nearest to the cursor. Bar 1 sets the start
+   * offset instead. Returns the pinned bar, or null when no tab/track is loaded.
+   */
+  addSyncPointAtCurrent(barNumber: number | null = null): BarTime | null {
+    const timeline = this.tab.timeline();
+    const anchors = this.anchors();
+    if (!timeline || anchors.length === 0 || !this.spotify.track()) {
+      return null;
+    }
+    const mediaMs = Math.round(this.mediaPosition());
+    const scoreMs = mediaToScore(anchors, mediaMs);
+    const bar =
+      barNumber !== null && Number.isInteger(barNumber) && barNumber >= 1
+        ? findBar(timeline, barNumber - 1, scoreMs)
+        : nearestBar(timeline, scoreMs);
+    if (!bar) {
+      return null;
+    }
+    if (bar.barIndex === 0 && bar.barOccurrence === 0) {
+      this.setStartOffset(mediaMs);
+      return bar;
+    }
+    const point = { barIndex: bar.barIndex, barOccurrence: bar.barOccurrence, mediaMs };
+    this.syncPoints.update((points) =>
+      // The start offset is the implicit first point; drop the new one if it comes before it.
+      mediaMs > this.startOffsetMs() ? upsertSyncPoint(points, point, timeline) : points,
+    );
+    return bar;
+  }
+
+  setSyncPointTime(point: BarSyncPoint, mediaMs: number): void {
+    if (!Number.isFinite(mediaMs)) {
+      return;
+    }
+    const timeline = this.tab.timeline() ?? undefined;
+    this.syncPoints.update((points) =>
+      upsertSyncPoint(points, { ...point, mediaMs: Math.round(mediaMs) }, timeline),
+    );
+  }
+
+  removeSyncPoint(point: BarSyncPoint): void {
+    this.syncPoints.update((points) =>
+      points.filter(
+        (p) => p.barIndex !== point.barIndex || p.barOccurrence !== point.barOccurrence,
+      ),
+    );
+  }
+
+  clearSyncPoints(): void {
+    this.syncPoints.set([]);
+  }
+
   /** Current media position (what the cursor shows) in ms. */
   mediaPosition(): number {
     return reportedToMedia(this.spotify.positionNow(), this.latencyMs());
@@ -193,7 +310,10 @@ export class SyncService {
       try {
         const raw = localStorage.getItem(key);
         if (raw) {
-          settings = { ...DEFAULT_SONG_SETTINGS, ...(JSON.parse(raw) as Partial<SongSyncSettings>) };
+          settings = {
+            ...DEFAULT_SONG_SETTINGS,
+            ...(JSON.parse(raw) as Partial<SongSyncSettings>),
+          };
         }
       } catch {
         // Corrupt entry: fall back to defaults.
@@ -201,6 +321,7 @@ export class SyncService {
     }
     this.bpmOverride.set(isValidBpm(settings.bpmOverride) ? settings.bpmOverride : null);
     this.startOffsetMs.set(Number(settings.startOffsetMs) || 0);
+    this.syncPoints.set(sanitizeSyncPoints(settings.syncPoints));
   }
 
   private applyAnchors(anchors: Anchor[]): void {
@@ -251,5 +372,11 @@ export class SyncService {
     const media = Math.max(startLimit, Math.min(this.mediaPosition(), endLimit));
     this.lastPushed = media;
     output.updatePosition(media);
+
+    const bar = nearestBar(timeline, mediaToScore(anchors, media));
+    const current = this.cursorBar();
+    if (bar?.barIndex !== current?.barIndex || bar?.barOccurrence !== current?.barOccurrence) {
+      this.cursorBar.set(bar);
+    }
   }
 }

@@ -4,7 +4,12 @@
   <div class="group">
     <label class="file button" title="Open a Guitar Pro file">
       Open tab…
-      <input type="file" accept=".gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8" (change)="onFilePicked($event)" hidden />
+      <input
+        type="file"
+        accept=".gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8"
+        (change)="onFilePicked($event)"
+        hidden
+      />
     </label>
     <select aria-label="Sample tabs" (change)="onSamplePicked($event)" [disabled]="!tab.ready()">
       <option value="">Samples…</option>
@@ -42,8 +47,17 @@
 
   @if (player.deviceId()) {
     <div class="group transport">
-      <button type="button" title="Back to 2 s before bar 1" (click)="toStart()" [disabled]="!player.track()">⏮</button>
-      <button type="button" title="Back 5 s" (click)="seekBy(-5000)" [disabled]="!player.track()">−5s</button>
+      <button
+        type="button"
+        title="Back to 2 s before bar 1"
+        (click)="toStart()"
+        [disabled]="!player.track()"
+      >
+        ⏮
+      </button>
+      <button type="button" title="Back 5 s" (click)="seekBy(-5000)" [disabled]="!player.track()">
+        −5s
+      </button>
       <button
         type="button"
         class="play"
@@ -53,8 +67,22 @@
       >
         {{ player.playing() ? '❚❚' : '▶' }}
       </button>
-      <button type="button" title="Forward 5 s" (click)="seekBy(5000)" [disabled]="!player.track()">+5s</button>
+      <button type="button" title="Forward 5 s" (click)="seekBy(5000)" [disabled]="!player.track()">
+        +5s
+      </button>
       <span class="time">{{ position() }} / {{ duration() }}</span>
+      <label class="volume" title="Volume">
+        <span aria-hidden="true">{{ player.volume() === 0 ? '🔇' : '🔊' }}</span>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          aria-label="Volume"
+          [value]="volumePercent()"
+          (input)="onVolume($any($event.target).value)"
+        />
+      </label>
     </div>
   }
 
@@ -68,7 +96,9 @@
     @if (t.imageUrl) {
       <img [src]="t.imageUrl" alt="" width="24" height="24" />
     }
-    <span><strong>{{ t.name }}</strong> · {{ t.artists }}</span>
+    <span
+      ><strong>{{ t.name }}</strong> · {{ t.artists }}</span
+    >
     @if (tab.title()) {
       <span class="muted">↔ {{ tab.title() }}</span>
     }

@@ -1,6 +1,13 @@
 import {
   Anchor,
+  barTimesFromTicks,
   buildAnchors,
+  findBar,
+  nearestBar,
+  sanitizeSyncPoints,
+  segmentBpm,
+  syncPointsToTaps,
+  upsertSyncPoint,
   clampLatency,
   effectiveBpm,
   interpolatePosition,
@@ -18,6 +25,13 @@ const timeline: ScoreTimeline = {
   fileBpm: 120,
   scoreEndMs: 60_000,
   end: { barIndex: 29, barOccurrence: 0, barPosition: 1 },
+  // 30 bars of 4/4 at 120 BPM: 2 s each.
+  bars: Array.from({ length: 30 }, (_, i) => ({
+    barIndex: i,
+    barOccurrence: 0,
+    startMs: i * 2_000,
+    endMs: (i + 1) * 2_000,
+  })),
 };
 
 describe('timing', () => {
@@ -85,7 +99,10 @@ describe('timing', () => {
     });
 
     it('returns only the start anchor for an empty score', () => {
-      const anchors = buildAnchors({ ...timeline, scoreEndMs: 0 }, { bpmOverride: null, startOffsetMs: 0 });
+      const anchors = buildAnchors(
+        { ...timeline, scoreEndMs: 0 },
+        { bpmOverride: null, startOffsetMs: 0 },
+      );
       expect(anchors).toHaveLength(1);
     });
   });
@@ -134,7 +151,10 @@ describe('timing', () => {
     });
 
     it('shifts with slope 1 for a single anchor', () => {
-      const single = buildAnchors({ ...timeline, scoreEndMs: 0 }, { bpmOverride: null, startOffsetMs: 500 });
+      const single = buildAnchors(
+        { ...timeline, scoreEndMs: 0 },
+        { bpmOverride: null, startOffsetMs: 500 },
+      );
       expect(scoreToMedia(single, 100)).toBe(600);
       expect(mediaToScore(single, 600)).toBe(100);
     });
@@ -170,6 +190,175 @@ describe('timing', () => {
     it('never exceeds the duration and ignores clock skew', () => {
       expect(interpolatePosition(1_000, 100, 10_000, true, 2_000)).toBe(2_000);
       expect(interpolatePosition(1_000, 500, 100, true)).toBe(1_000);
+    });
+  });
+
+  describe('barTimesFromTicks', () => {
+    const bar = 3_840; // one 4/4 bar in ticks
+
+    it('accumulates constant-tempo bars', () => {
+      const times = barTimesFromTicks(
+        [0, 1, 2].map((i) => ({
+          barIndex: i,
+          start: i * bar,
+          end: (i + 1) * bar,
+          tempoChanges: [],
+        })),
+        75,
+      );
+      expect(times.map((t) => t.startMs)).toEqual([0, 3_200, 6_400]);
+      expect(times[2].endMs).toBe(9_600);
+    });
+
+    it('applies tempo changes from their tick onwards', () => {
+      const times = barTimesFromTicks(
+        [
+          { barIndex: 0, start: 0, end: bar, tempoChanges: [{ tick: 0, tempo: 120 }] },
+          {
+            barIndex: 1,
+            start: bar,
+            end: 2 * bar,
+            tempoChanges: [{ tick: bar + 1_920, tempo: 60 }],
+          },
+          { barIndex: 2, start: 2 * bar, end: 3 * bar, tempoChanges: [] },
+        ],
+        100,
+      );
+      // bar 0 at 120 = 2000 ms; bar 1: 2 beats at 120 (1000) + 2 beats at 60 (2000); bar 2 at 60 = 4000.
+      expect(times.map((t) => [t.startMs, t.endMs])).toEqual([
+        [0, 2_000],
+        [2_000, 5_000],
+        [5_000, 9_000],
+      ]);
+    });
+
+    it('numbers repeated bars by occurrence', () => {
+      const times = barTimesFromTicks(
+        [0, 1, 0, 1, 2].map((barIndex, i) => ({
+          barIndex,
+          start: i * bar,
+          end: (i + 1) * bar,
+          tempoChanges: [],
+        })),
+        120,
+      );
+      expect(times.map((t) => `${t.barIndex}.${t.barOccurrence}`)).toEqual([
+        '0.0',
+        '1.0',
+        '0.1',
+        '1.1',
+        '2.0',
+      ]);
+    });
+  });
+
+  describe('bar lookup', () => {
+    it('finds the bar whose start is nearest', () => {
+      expect(nearestBar(timeline, 4_900)?.barIndex).toBe(2);
+      expect(nearestBar(timeline, 5_100)?.barIndex).toBe(3);
+      expect(nearestBar({ ...timeline, bars: [] }, 0)).toBeNull();
+    });
+
+    it('picks the nearest occurrence of a repeated bar', () => {
+      const repeated: ScoreTimeline = {
+        ...timeline,
+        bars: [
+          { barIndex: 0, barOccurrence: 0, startMs: 0, endMs: 2_000 },
+          { barIndex: 0, barOccurrence: 1, startMs: 2_000, endMs: 4_000 },
+          { barIndex: 1, barOccurrence: 0, startMs: 4_000, endMs: 6_000 },
+        ],
+      };
+      expect(findBar(repeated, 0, 3_500)?.barOccurrence).toBe(1);
+      expect(findBar(repeated, 0, 0)?.barOccurrence).toBe(0);
+      expect(findBar(repeated, 7, 0)).toBeNull();
+    });
+  });
+
+  describe('bar sync points', () => {
+    it('become anchors at the start of their bar', () => {
+      const taps = syncPointsToTaps(timeline, [
+        { barIndex: 10, barOccurrence: 0, mediaMs: 21_500 },
+        { barIndex: 99, barOccurrence: 0, mediaMs: 1 },
+      ]);
+      expect(taps).toEqual([
+        { barIndex: 10, barOccurrence: 0, barPosition: 0, scoreMs: 20_000, mediaMs: 21_500 },
+      ]);
+    });
+
+    it('fix drift after the pinned bar without moving earlier bars', () => {
+      // Recording is in time until bar 11, which arrives 800 ms late; tempo stays the same after.
+      const taps = syncPointsToTaps(timeline, [
+        { barIndex: 10, barOccurrence: 0, mediaMs: 21_800 },
+      ]);
+      const anchors = buildAnchors(timeline, { bpmOverride: null, startOffsetMs: 1_000 }, taps);
+      expect(scoreToMedia(anchors, 0)).toBe(1_000);
+      expect(scoreToMedia(anchors, 20_000)).toBe(21_800);
+      expect(scoreToMedia(anchors, 10_000)).toBe(11_400);
+      expect(scoreToMedia(anchors, 40_000)).toBe(41_800);
+      expect(mediaToScore(anchors, 41_800)).toBe(40_000);
+    });
+
+    it('pinning bar 1 replaces the start offset', () => {
+      const taps = syncPointsToTaps(timeline, [{ barIndex: 0, barOccurrence: 0, mediaMs: 3_000 }]);
+      const anchors = buildAnchors(timeline, { bpmOverride: null, startOffsetMs: 1_000 }, taps);
+      expect(anchors[0].mediaMs).toBe(3_000);
+    });
+
+    it('upsert replaces the point for the same bar and keeps bar order', () => {
+      let points = upsertSyncPoint([], { barIndex: 20, barOccurrence: 0, mediaMs: 40_000 });
+      points = upsertSyncPoint(points, { barIndex: 5, barOccurrence: 0, mediaMs: 10_000 });
+      points = upsertSyncPoint(points, { barIndex: 20, barOccurrence: 0, mediaMs: 41_000 });
+      expect(points).toEqual([
+        { barIndex: 5, barOccurrence: 0, mediaMs: 10_000 },
+        { barIndex: 20, barOccurrence: 0, mediaMs: 41_000 },
+      ]);
+    });
+
+    it('upsert drops older points that contradict the new one', () => {
+      const points = [
+        { barIndex: 5, barOccurrence: 0, mediaMs: 11_000 },
+        { barIndex: 10, barOccurrence: 0, mediaMs: 21_000 },
+        { barIndex: 20, barOccurrence: 0, mediaMs: 41_000 },
+      ];
+      // Bar 15 at 10 s contradicts bars 5 (11 s) and 10 (21 s) but not bar 20.
+      expect(
+        upsertSyncPoint(points, { barIndex: 15, barOccurrence: 0, mediaMs: 10_000 }, timeline),
+      ).toEqual([
+        { barIndex: 15, barOccurrence: 0, mediaMs: 10_000 },
+        { barIndex: 20, barOccurrence: 0, mediaMs: 41_000 },
+      ]);
+    });
+
+    it('sanitizes stored points', () => {
+      expect(sanitizeSyncPoints(null)).toEqual([]);
+      expect(
+        sanitizeSyncPoints([
+          { barIndex: 3, barOccurrence: 0, mediaMs: 1_000.4 },
+          { barIndex: -1, barOccurrence: 0, mediaMs: 5 },
+          { barIndex: 2, barOccurrence: 0, mediaMs: 'x' },
+          null,
+        ]),
+      ).toEqual([{ barIndex: 3, barOccurrence: 0, mediaMs: 1_000 }]);
+    });
+
+    it('reports the tempo the recording plays at between anchors', () => {
+      const a: Anchor = {
+        barIndex: 0,
+        barOccurrence: 0,
+        barPosition: 0,
+        scoreMs: 0,
+        mediaMs: 1_000,
+      };
+      const b: Anchor = {
+        barIndex: 10,
+        barOccurrence: 0,
+        barPosition: 0,
+        scoreMs: 20_000,
+        mediaMs: 21_000,
+      };
+      expect(segmentBpm(a, b, 120)).toBe(120);
+      expect(segmentBpm(a, { ...b, mediaMs: 41_000 }, 120)).toBe(60);
+      expect(segmentBpm(b, a, 120)).toBeNull();
     });
   });
 

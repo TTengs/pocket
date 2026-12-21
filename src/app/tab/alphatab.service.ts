@@ -1,6 +1,6 @@
 import { Injectable, NgZone, OnDestroy, inject, signal } from '@angular/core';
 import * as alphaTab from '@coderline/alphatab';
-import { FlatSyncPointLike, ScoreTimeline } from '../sync/timing';
+import { barTimesFromTicks, FlatSyncPointLike, ScoreTimeline } from '../sync/timing';
 
 export interface TrackInfo {
   index: number;
@@ -49,7 +49,9 @@ export class AlphaTabService implements OnDestroy {
 
   /** The external media output, used to push the playback position into alphaTab. */
   get externalOutput(): alphaTab.synth.IExternalMediaSynthOutput | null {
-    return (this.api?.player?.output as alphaTab.synth.IExternalMediaSynthOutput | undefined) ?? null;
+    return (
+      (this.api?.player?.output as alphaTab.synth.IExternalMediaSynthOutput | undefined) ?? null
+    );
   }
 
   init(element: HTMLElement, scrollElement: HTMLElement): void {
@@ -159,7 +161,10 @@ export class AlphaTabService implements OnDestroy {
     this.ready.set(false);
   }
 
-  private listen<T>(emitter: alphaTab.IEventEmitterOfT<T> | alphaTab.IEventEmitter, fn: (e: T) => void): void {
+  private listen<T>(
+    emitter: alphaTab.IEventEmitterOfT<T> | alphaTab.IEventEmitter,
+    fn: (e: T) => void,
+  ): void {
     this.apiListeners.push((emitter as alphaTab.IEventEmitterOfT<T>).on(fn));
   }
 
@@ -177,6 +182,15 @@ export class AlphaTabService implements OnDestroy {
       fileBpm: score.tempo,
       scoreEndMs: e.endTime,
       end: { barIndex: last.index, barOccurrence: occurrence, barPosition: 1 },
+      bars: barTimesFromTicks(
+        bars.map((b) => ({
+          barIndex: b.masterBar.index,
+          start: b.start,
+          end: b.end,
+          tempoChanges: b.tempoChanges,
+        })),
+        score.tempo,
+      ),
     });
   }
 }
