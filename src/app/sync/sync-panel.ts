@@ -97,6 +97,41 @@ const PREROLL_MS = 2_000;
       >
         Pin bar {{ barInput() ?? cursorBarNumber() ?? '' }} to current position
       </button>
+      <div class="tap">
+        <button
+          type="button"
+          class="tap-button"
+          [class.flash]="flash()"
+          [disabled]="!player.track() || !tab.timeline() || !player.playing()"
+          (pointerdown)="onTapPointer($event)"
+          (click)="onTapClick($event)"
+          title="Shortcut: T. Tap the first beat of every bar while the song plays."
+        >
+          Tap downbeat (T)
+        </button>
+        <p class="hint">
+          Tap along on every “1” while the song plays; each tap pins that bar and skipped bars are
+          recognised. The first tap, and the first after seeking, goes to
+          {{ barInput() ? 'bar ' + barInput() : 'the bar nearest the cursor' }}.
+        </p>
+        @if (sync.lastTap(); as last) {
+          <p class="tap-status">
+            Bar {{ last.bar.barIndex + 1 }}
+            @if (last.bpm) {
+              · {{ last.bpm.toFixed(1) }} BPM
+            }
+            · {{ last.count }} {{ last.count === 1 ? 'tap' : 'taps' }}
+            <button
+              type="button"
+              class="link"
+              [disabled]="!sync.canUndoTap()"
+              (click)="sync.undoTap()"
+            >
+              undo
+            </button>
+          </p>
+        }
+      </div>
       @if (sync.syncPointRows().length) {
         <ul class="points">
           @for (
@@ -198,6 +233,8 @@ export class SyncPanelComponent {
   protected readonly nudges = [-100, -10, 10, 100];
 
   protected readonly barInput = signal<number | null>(null);
+  protected readonly flash = signal(false);
+  private flashTimer: ReturnType<typeof setTimeout> | undefined;
   protected readonly cursorBarNumber = computed(() => {
     const bar = this.sync.cursorBar();
     return bar ? bar.barIndex + 1 : null;
@@ -217,6 +254,31 @@ export class SyncPanelComponent {
   protected pin(): void {
     if (this.sync.addSyncPointAtCurrent(this.barInput())) {
       this.barInput.set(null);
+    }
+  }
+
+  /** Taps react on pointer down: a click only fires on release, which is too late. */
+  protected onTapPointer(event: PointerEvent): void {
+    if (event.button === 0) {
+      event.preventDefault();
+      this.tapAt(event.timeStamp);
+    }
+  }
+
+  /** Keyboard activation of the focused button (Enter); pointer clicks are handled on pointerdown. */
+  protected onTapClick(event: MouseEvent): void {
+    if (event.detail === 0) {
+      this.tapAt(event.timeStamp);
+    }
+  }
+
+  /** Called for the T shortcut as well. */
+  tapAt(timeStamp: number): void {
+    if (this.sync.tap(timeStamp, this.barInput())) {
+      this.barInput.set(null);
+      this.flash.set(true);
+      clearTimeout(this.flashTimer);
+      this.flashTimer = setTimeout(() => this.flash.set(false), 120);
     }
   }
 

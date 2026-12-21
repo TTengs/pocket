@@ -1,4 +1,4 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal, viewChild } from '@angular/core';
 import { SpotifyAuthService } from '../spotify/spotify-auth.service';
 import { SpotifyPlayerService } from '../spotify/spotify-player.service';
 import { TrackSearchComponent } from '../spotify/track-search';
@@ -27,6 +27,7 @@ export class PracticeComponent {
   protected readonly player = inject(SpotifyPlayerService);
   protected readonly tab = inject(AlphaTabService);
   protected readonly sync = inject(SyncService);
+  private readonly syncPanel = viewChild(SyncPanelComponent);
 
   protected readonly samples = SAMPLE_TABS;
   protected readonly now = signal(performance.now());
@@ -78,7 +79,10 @@ export class PracticeComponent {
     void this.player.setVolume(Number(value) / 100);
   }
 
-  /** Keyboard shortcuts: Space play/pause, ←/→ seek 5 s, Home to start, B pin the nearest bar. */
+  /**
+   * Keyboard shortcuts: Space play/pause, ←/→ seek 5 s, Home to start, B pin the nearest bar,
+   * T tap a downbeat, Z undo the last tap.
+   */
   protected onKeydown(event: KeyboardEvent): void {
     if (event.ctrlKey || event.metaKey || event.altKey || isEditable(event.target)) {
       return;
@@ -108,6 +112,21 @@ export class PracticeComponent {
       case 'KeyB':
         if (hasTrack && !event.repeat) {
           this.sync.addSyncPointAtCurrent();
+        }
+        break;
+      case 'KeyT':
+        if (hasTrack && !event.repeat) {
+          const panel = this.syncPanel();
+          if (panel) {
+            panel.tapAt(event.timeStamp);
+          } else {
+            this.sync.tap(event.timeStamp);
+          }
+        }
+        break;
+      case 'KeyZ':
+        if (!event.repeat) {
+          this.sync.undoTap();
         }
         break;
     }

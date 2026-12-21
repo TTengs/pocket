@@ -303,6 +303,81 @@ export function sanitizeSyncPoints(value: unknown): BarSyncPoint[] {
     }));
 }
 
+/** Progress of a tap-along run: the bar the last downbeat tap was assigned to. */
+export interface TapState {
+  /** Index of the tapped bar in `ScoreTimeline.bars` (played order). */
+  position: number;
+  /** Media time of the tap. */
+  mediaMs: number;
+  /** Media ms per score ms measured between the last two taps; null after the first tap. */
+  ratio: number | null;
+}
+
+/** Taps sooner than this fraction of a bar after the previous tap are ignored as double taps. */
+export const TAP_DOUBLE_FRACTION = 0.5;
+/** A tap that would skip more bars than this starts a new run (e.g. after seeking). */
+export const TAP_MAX_SKIPPED_BARS = 4;
+
+/**
+ * Assigns a downbeat tap to a played bar. A run continues with the bar whose expected start
+ * (extrapolated from the previous tap with the last measured tempo) is closest to the tap, so
+ * skipped bars are recognised. The first tap of a run, a tap after seeking backwards or one that
+ * skips too many bars goes to `startPosition` when given, otherwise to the bar nearest the cursor.
+ * Returns null when the tap should be ignored (double tap, past the last bar, no bars).
+ */
+export function assignTap(
+  timeline: ScoreTimeline,
+  anchors: readonly Anchor[],
+  mediaMs: number,
+  previous: TapState | null,
+  startPosition: number | null = null,
+): TapState | null {
+  const bars = timeline.bars;
+  if (bars.length === 0 || !Number.isFinite(mediaMs)) {
+    return null;
+  }
+  if (
+    startPosition === null &&
+    previous &&
+    previous.position < bars.length &&
+    mediaMs > previous.mediaMs
+  ) {
+    const from = bars[previous.position];
+    const ratio = previous.ratio ?? localRatio(anchors, from.startMs);
+    const expectedAt = (i: number) => previous.mediaMs + (bars[i].startMs - from.startMs) * ratio;
+    const next = previous.position + 1;
+    if (next >= bars.length) {
+      return null;
+    }
+    if (mediaMs - previous.mediaMs < (expectedAt(next) - previous.mediaMs) * TAP_DOUBLE_FRACTION) {
+      return null;
+    }
+    let best = next;
+    const last = Math.min(bars.length - 1, next + TAP_MAX_SKIPPED_BARS + 1);
+    for (let i = next + 1; i <= last; i++) {
+      if (Math.abs(expectedAt(i) - mediaMs) < Math.abs(expectedAt(best) - mediaMs)) {
+        best = i;
+      }
+    }
+    if (best - next <= TAP_MAX_SKIPPED_BARS) {
+      const score = bars[best].startMs - from.startMs;
+      return { position: best, mediaMs, ratio: (mediaMs - previous.mediaMs) / score };
+    }
+  }
+  const position =
+    startPosition ?? bars.indexOf(nearestBar(timeline, mediaToScore(anchors, mediaMs))!);
+  if (position < 0 || position >= bars.length) {
+    return null;
+  }
+  return { position, mediaMs, ratio: null };
+}
+
+/** Media ms per score ms of the mapping at a score position. */
+function localRatio(anchors: readonly Anchor[], scoreMs: number): number {
+  const delta = scoreToMedia(anchors, scoreMs + 1_000) - scoreToMedia(anchors, scoreMs);
+  return delta > 0 ? delta / 1_000 : 1;
+}
+
 /** The tempo the recording is played at between two anchors, relative to the file tempo. */
 export function segmentBpm(from: Anchor, to: Anchor, fileBpm: number): number | null {
   const media = to.mediaMs - from.mediaMs;

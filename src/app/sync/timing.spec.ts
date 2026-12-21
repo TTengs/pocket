@@ -1,5 +1,6 @@
 import {
   Anchor,
+  assignTap,
   barTimesFromTicks,
   buildAnchors,
   findBar,
@@ -359,6 +360,81 @@ describe('timing', () => {
       expect(segmentBpm(a, b, 120)).toBe(120);
       expect(segmentBpm(a, { ...b, mediaMs: 41_000 }, 120)).toBe(60);
       expect(segmentBpm(b, a, 120)).toBeNull();
+    });
+  });
+
+  describe('assignTap', () => {
+    // Bar 1 at 1 s, file tempo: bar n (0-based) starts at 1000 + 2000 n media ms.
+    const anchors = buildAnchors(timeline, { bpmOverride: null, startOffsetMs: 1_000 });
+
+    it('assigns the first tap to the bar nearest the cursor', () => {
+      expect(assignTap(timeline, anchors, 11_050, null)).toEqual({
+        position: 5,
+        mediaMs: 11_050,
+        ratio: null,
+      });
+    });
+
+    it('assigns the first tap to an explicit start bar', () => {
+      expect(assignTap(timeline, anchors, 11_050, null, 7)?.position).toBe(7);
+      const previous = { position: 5, mediaMs: 11_050, ratio: null };
+      expect(assignTap(timeline, anchors, 13_000, previous, 2)?.position).toBe(2);
+    });
+
+    it('continues with the next bar and measures the tempo', () => {
+      const tap = assignTap(timeline, anchors, 13_200, {
+        position: 5,
+        mediaMs: 11_050,
+        ratio: null,
+      });
+      expect(tap?.position).toBe(6);
+      expect(tap?.ratio).toBeCloseTo(1.075);
+    });
+
+    it('recognises skipped bars using the measured tempo', () => {
+      const previous = { position: 5, mediaMs: 11_050, ratio: 1.25 };
+      // 3 bars later at the slower measured tempo: 11050 + 3 * 2500.
+      expect(assignTap(timeline, anchors, 18_600, previous)?.position).toBe(8);
+      // At the file tempo this would have been 4 bars.
+      expect(assignTap(timeline, anchors, 18_600, { ...previous, ratio: 1 })?.position).toBe(9);
+    });
+
+    it('ignores double taps', () => {
+      expect(
+        assignTap(timeline, anchors, 11_500, { position: 5, mediaMs: 11_050, ratio: null }),
+      ).toBe(null);
+    });
+
+    it('starts a new run after seeking backwards', () => {
+      const tap = assignTap(timeline, anchors, 5_050, { position: 10, mediaMs: 21_000, ratio: 1 });
+      expect(tap).toEqual({ position: 2, mediaMs: 5_050, ratio: null });
+    });
+
+    it('starts a new run when too many bars would be skipped', () => {
+      const tap = assignTap(timeline, anchors, 27_050, {
+        position: 5,
+        mediaMs: 11_050,
+        ratio: null,
+      });
+      expect(tap).toEqual({ position: 13, mediaMs: 27_050, ratio: null });
+    });
+
+    it('ignores taps after the last bar', () => {
+      expect(
+        assignTap(timeline, anchors, 61_000, { position: 29, mediaMs: 59_000, ratio: 1 }),
+      ).toBe(null);
+    });
+
+    it('follows a band that keeps slowing down', () => {
+      let state = assignTap(timeline, anchors, 1_000, null);
+      let at = 1_000;
+      let barMs = 2_000;
+      for (let bar = 1; bar < 20; bar++) {
+        barMs *= 1.03;
+        at += barMs;
+        state = assignTap(timeline, anchors, at, state);
+        expect(state?.position).toBe(bar);
+      }
     });
   });
 

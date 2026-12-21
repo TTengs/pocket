@@ -13,8 +13,8 @@ Spotify playback position, like Songsterr.
 - **Spotify Premium**. The Web Playback SDK only works for Premium accounts.
 - A **Spotify app** on the [Spotify developer dashboard](https://developer.spotify.com/dashboard):
   - Redirect URI: **`http://127.0.0.1:4200/callback`** (exactly; Spotify rejects `localhost`).
-  - APIs used: *Web API* and *Web Playback SDK*.
-  - While the app is in development mode, add your Spotify account under *User Management*.
+  - APIs used: _Web API_ and _Web Playback SDK_.
+  - While the app is in development mode, add your Spotify account under _User Management_.
   - The client ID lives in [`src/environments/environment.ts`](src/environments/environment.ts).
     Login uses the Authorization Code flow with PKCE, so there is no client secret.
 
@@ -36,7 +36,7 @@ npm run build    # production build into dist/pocket
 
 ## Usage
 
-1. **Load a tab.** Use *Open tab…* for any Guitar Pro file, or *Samples…* for the bundled
+1. **Load a tab.** Use _Open tab…_ for any Guitar Pro file, or _Samples…_ for the bundled
    `creep.gp` / `karma-police.gp`. The drum track is selected automatically; the track dropdown
    switches to another track. Only the selected track is rendered.
 2. **Log in with Spotify**, then press **Connect player**. This creates a "Pocket" device in the
@@ -46,29 +46,37 @@ npm run build    # production build into dist/pocket
    player's volume (saved globally).
 4. **Sync the cursor** in the right-hand panel:
    - **BPM**: defaults to the tempo in the Guitar Pro file. Type a value to override it if the
-     recording is faster or slower than the tab. Use *reset* to go back to the file tempo.
+     recording is faster or slower than the tab. Use _reset_ to go back to the file tempo.
    - **Start offset**: where bar 1 begins in the recording, in ms. The quickest way to set it is to
-     pause exactly on the first beat of bar 1 and press *Set to current position*, then fine-tune it
+     pause exactly on the first beat of bar 1 and press _Set to current position_, then fine-tune it
      with the ±10/±100 buttons.
    - **Bar sync points**: live recordings rarely stay exactly on the grid. If the cursor is right at
      first but drifts later (e.g. the band stretches a break), pause on the first beat of the bar
-     where it went off and press *Pin bar N to current position* (or press **B** while playing). The
+     where it went off and press _Pin bar N to current position_ (or press **B** while playing). The
      bar nearest to the cursor is used unless you type a bar number. Bars before the pin keep their
      timing, and the tempo between pins is derived from the pinned times. Each pin can be
      fine-tuned in ms, replayed (▶) or removed (✕); the list also shows the tempo the band played
      before each pin.
+   - **Tap along**: the fastest way to sync a whole song. While it plays, press **T** (or the
+     _Tap downbeat_ button) on the first beat of every bar; each tap pins that bar. The first tap
+     goes to the bar nearest the cursor, or to the bar number you typed. After that, taps follow
+     on bar by bar, using the tempo measured between taps. Skipped bars are recognised, double
+     taps are ignored, and seeking or skipping more than 4 bars starts a new run. **Z** undoes the
+     last tap. Pins work with the start offset and latency, so set the latency first.
    - **Latency**: a global −500…+500 ms compensation for audio output delay (e.g. Bluetooth
      headphones). Positive values hold the cursor back.
 5. **Click any beat** in the tab to seek Spotify to that point.
 
 Keyboard shortcuts (ignored while typing in a text or number field):
 
-| Key       | Action                                   |
-| --------- | ---------------------------------------- |
-| Space     | Play / pause                             |
-| ← / →     | Seek −5 s / +5 s                         |
-| Home      | Back to 2 s before bar 1                 |
-| B         | Pin the bar nearest to the cursor to now |
+| Key   | Action                                   |
+| ----- | ---------------------------------------- |
+| Space | Play / pause                             |
+| ← / → | Seek −5 s / +5 s                         |
+| Home  | Back to 2 s before bar 1                 |
+| B     | Pin the bar nearest to the cursor to now |
+| T     | Tap a downbeat (tap along)               |
+| Z     | Undo the last tap                        |
 
 BPM override, start offset and bar sync points are saved in `localStorage` per Spotify track + tab
 file name. Latency and volume are saved globally.
@@ -97,4 +105,4 @@ file name. Latency and volume are saved globally.
 - [x] Phase 2: Spotify playback
 - [x] Phase 3: cursor sync with manual BPM, start offset and latency
 - [x] Per-bar sync points for recordings that drift, volume, keyboard shortcuts
-- [ ] Tap-to-sync (tap along to generate sync points for every bar)
+- [x] Tap-to-sync (tap along to generate sync points for every bar)

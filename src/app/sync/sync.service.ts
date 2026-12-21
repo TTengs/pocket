@@ -17,6 +17,8 @@ import {
   BarTime,
   SongSyncSettings,
   TapPoint,
+  TapState,
+  assignTap,
   buildAnchors,
   clampLatency,
   effectiveBpm,
@@ -62,6 +64,24 @@ export interface SyncPointRow {
   active: boolean;
 }
 
+/** What the last downbeat tap did, shown in the UI. */
+export interface TapFeedback {
+  bar: BarTime;
+  /** Tempo measured since the previous tap, or null for the first tap of a run. */
+  bpm: number | null;
+  /** Taps in the current run. */
+  count: number;
+}
+
+interface TapUndo {
+  syncPoints: BarSyncPoint[];
+  startOffsetMs: number;
+  state: TapState | null;
+  feedback: TapFeedback | null;
+}
+
+const MAX_TAP_UNDO = 100;
+
 /**
  * Bridges Spotify playback and the alphaTab cursor.
  *
@@ -83,6 +103,9 @@ export class SyncService {
   readonly startOffsetMs = signal(0);
   /** Bars pinned to a point in the recording (per song), for recordings that drift from the tab. */
   readonly syncPoints = signal<BarSyncPoint[]>([]);
+  /** Feedback about the last downbeat tap of the current tap-along run. */
+  readonly lastTap = signal<TapFeedback | null>(null);
+  readonly canUndoTap = signal(false);
   readonly taps = computed<TapPoint[]>(() => {
     const timeline = this.tab.timeline();
     return timeline ? syncPointsToTaps(timeline, this.syncPoints()) : [];
@@ -139,6 +162,8 @@ export class SyncService {
   private loopTimer: ReturnType<typeof setInterval> | null = null;
   private lastPushed = Number.NaN;
   private userSeekUntil = 0;
+  private tapState: TapState | null = null;
+  private tapUndo: TapUndo[] = [];
 
   private readonly handler: alphaTab.synth.IExternalMediaHandler;
 
@@ -265,16 +290,87 @@ export class SyncService {
     if (!bar) {
       return null;
     }
+    this.pinBar(bar, mediaMs);
+    return bar;
+  }
+
+  /**
+   * Tap-along: call on every downbeat while the song plays. Each tap pins the next bar (skipped
+   * bars are recognised from the tempo); the first tap of a run pins the given (1-based) bar or the
+   * bar nearest to the cursor. `at` is the `performance.now()` time of the tap, e.g. the event's
+   * `timeStamp`. Returns the pinned bar, or null when the tap was ignored.
+   */
+  tap(at = performance.now(), barNumber: number | null = null): BarTime | null {
+    const timeline = this.tab.timeline();
+    const anchors = this.anchors();
+    if (!timeline || anchors.length === 0 || !this.spotify.track() || !this.spotify.playing()) {
+      return null;
+    }
+    const mediaMs = Math.round(reportedToMedia(this.spotify.positionNow(at), this.latencyMs()));
+    let startPosition: number | null = null;
+    if (barNumber !== null && Number.isInteger(barNumber) && barNumber >= 1) {
+      const bar = findBar(timeline, barNumber - 1, mediaToScore(anchors, mediaMs));
+      startPosition = bar ? timeline.bars.indexOf(bar) : null;
+    }
+    const state = assignTap(timeline, anchors, mediaMs, this.tapState, startPosition);
+    if (!state) {
+      return null;
+    }
+    const bar = timeline.bars[state.position];
+    this.tapUndo.push({
+      syncPoints: this.syncPoints(),
+      startOffsetMs: this.startOffsetMs(),
+      state: this.tapState,
+      feedback: this.lastTap(),
+    });
+    if (this.tapUndo.length > MAX_TAP_UNDO) {
+      this.tapUndo.shift();
+    }
+    this.canUndoTap.set(true);
+    const continued = state.ratio !== null;
+    this.tapState = state;
+    this.pinBar(bar, mediaMs);
+    this.lastTap.set({
+      bar,
+      bpm: continued && timeline.fileBpm > 0 ? timeline.fileBpm / state.ratio! : null,
+      count: continued ? (this.lastTap()?.count ?? 0) + 1 : 1,
+    });
+    return bar;
+  }
+
+  /** Reverts the last tap (its pin and the run's progress). */
+  undoTap(): void {
+    const undo = this.tapUndo.pop();
+    if (!undo) {
+      return;
+    }
+    this.syncPoints.set(undo.syncPoints);
+    this.startOffsetMs.set(undo.startOffsetMs);
+    this.tapState = undo.state;
+    this.lastTap.set(undo.feedback);
+    this.canUndoTap.set(this.tapUndo.length > 0);
+  }
+
+  /** Ends the current tap-along run; the next tap starts a new one. */
+  resetTaps(): void {
+    this.tapState = null;
+    this.tapUndo = [];
+    this.lastTap.set(null);
+    this.canUndoTap.set(false);
+  }
+
+  /** Pins the start of a played bar to a media time; bar 1 sets the start offset instead. */
+  private pinBar(bar: BarTime, mediaMs: number): void {
     if (bar.barIndex === 0 && bar.barOccurrence === 0) {
       this.setStartOffset(mediaMs);
-      return bar;
+      return;
     }
+    const timeline = this.tab.timeline() ?? undefined;
     const point = { barIndex: bar.barIndex, barOccurrence: bar.barOccurrence, mediaMs };
     this.syncPoints.update((points) =>
       // The start offset is the implicit first point; drop the new one if it comes before it.
       mediaMs > this.startOffsetMs() ? upsertSyncPoint(points, point, timeline) : points,
     );
-    return bar;
   }
 
   setSyncPointTime(point: BarSyncPoint, mediaMs: number): void {
@@ -297,6 +393,7 @@ export class SyncService {
 
   clearSyncPoints(): void {
     this.syncPoints.set([]);
+    this.resetTaps();
   }
 
   /** Current media position (what the cursor shows) in ms. */
@@ -322,6 +419,7 @@ export class SyncService {
     this.bpmOverride.set(isValidBpm(settings.bpmOverride) ? settings.bpmOverride : null);
     this.startOffsetMs.set(Number(settings.startOffsetMs) || 0);
     this.syncPoints.set(sanitizeSyncPoints(settings.syncPoints));
+    this.resetTaps();
   }
 
   private applyAnchors(anchors: Anchor[]): void {
