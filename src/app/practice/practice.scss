@@ -15,10 +15,17 @@
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   font-weight: 800;
   font-size: 1.2rem;
   letter-spacing: 0.02em;
   color: var(--accent);
+
+  img {
+    display: block;
+  }
 }
 
 .group {

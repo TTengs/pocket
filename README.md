@@ -1,3 +1,5 @@
+<img src="public/logo.svg" alt="Pocket logo" width="96" />
+
 # pocket
 
 Drum along to tabs while listening to Spotify.
