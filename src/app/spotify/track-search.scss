@@ -1,0 +1,76 @@
+:host {
+  position: relative;
+  display: block;
+}
+
+.search {
+  display: flex;
+  gap: 0.25rem;
+
+  input {
+    width: 16rem;
+  }
+}
+
+.results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  width: 26rem;
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+  padding: 0.25rem;
+}
+
+.result {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0.35rem;
+
+  &:hover {
+    background: var(--surface-3);
+  }
+
+  img {
+    border-radius: 3px;
+    flex: none;
+  }
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name,
+.artist {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artist {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.error {
+  padding: 0.5rem;
+  color: var(--danger);
+}
+
+.close {
+  width: 100%;
+  margin-top: 0.25rem;
+}

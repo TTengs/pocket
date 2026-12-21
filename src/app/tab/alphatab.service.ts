@@ -1,0 +1,282 @@
+import { Injectable, NgZone, OnDestroy, inject, signal } from '@angular/core';
+import * as alphaTab from '@coderline/alphatab';
+import { barTimesFromTicks, FlatSyncPointLike, ScoreTimeline } from '../sync/timing';
+import { buildDrumKey, buildMarkings, DrumKeyEntry, MarkingEntry } from './drum-key';
+
+export interface TrackInfo {
+  index: number;
+  name: string;
+  isPercussion: boolean;
+}
+
+export interface SampleTab {
+  name: string;
+  url: string;
+}
+
+/** The test files in the repo root, copied to /samples by angular.json. */
+export const SAMPLE_TABS: SampleTab[] = [
+  { name: 'creep.gp', url: '/samples/creep.gp' },
+  { name: 'karma-police.gp', url: '/samples/karma-police.gp' },
+];
+
+export type TabPlayerMode = 'external' | 'synth';
+
+export const SOUNDFONT_URL = '/alphatab/soundfont/sonivox.sf2';
+
+/**
+ * Wraps the alphaTab API: loading Guitar Pro files, choosing the rendered track and
+ * applying sync points. Normally the player runs in `EnabledExternalMedia` mode, so alphaTab
+ * never produces audio itself and the position is driven from outside (see SyncService). For
+ * slowed-down practice it can switch to its own synthesizer (see PlaybackService).
+ */
+@Injectable({ providedIn: 'root' })
+export class AlphaTabService implements OnDestroy {
+  private readonly zone = inject(NgZone);
+  private api: alphaTab.AlphaTabApi | null = null;
+  private readonly apiListeners: (() => void)[] = [];
+
+  readonly ready = signal(false);
+  readonly loading = signal(false);
+  readonly error = signal<string | null>(null);
+  readonly fileName = signal<string | null>(null);
+  readonly title = signal<string | null>(null);
+  readonly songTitle = signal<string | null>(null);
+  readonly artist = signal<string | null>(null);
+  readonly tracks = signal<TrackInfo[]>([]);
+  readonly selectedTrack = signal<number | null>(null);
+  /** Facts about the loaded tab needed by the timing model; set once the MIDI is generated. */
+  readonly timeline = signal<ScoreTimeline | null>(null);
+  /** The drum symbols used by the selected track (empty for non-percussion tracks). */
+  readonly drumKey = signal<DrumKeyEntry[]>([]);
+  readonly drumMarkings = signal<MarkingEntry[]>([]);
+
+  readonly playerMode = signal<TabPlayerMode>('external');
+  /** The current player is ready to play (synth: soundfont and MIDI loaded). */
+  readonly playerReady = signal(false);
+  /** alphaTab's own player is playing (only meaningful in synth mode). */
+  readonly playerPlaying = signal(false);
+
+  private readonly beatListeners = new Set<(barIndex: number) => void>();
+  private readonly rangeListeners = new Set<(range: alphaTab.synth.PlaybackRange | null) => void>();
+
+  get instance(): alphaTab.AlphaTabApi | null {
+    return this.api;
+  }
+
+  /** The external media output, used to push the playback position into alphaTab. */
+  get externalOutput(): alphaTab.synth.IExternalMediaSynthOutput | null {
+    return (
+      (this.api?.player?.output as alphaTab.synth.IExternalMediaSynthOutput | undefined) ?? null
+    );
+  }
+
+  init(element: HTMLElement, scrollElement: HTMLElement): void {
+    this.destroyApi();
+    this.api = this.zone.runOutsideAngular(
+      () =>
+        new alphaTab.AlphaTabApi(element, {
+          core: {
+            fontDirectory: '/alphatab/font/',
+            useWorkers: true,
+          },
+          display: {
+            layoutMode: alphaTab.LayoutMode.Page,
+            scale: 1,
+          },
+          player: {
+            playerMode: alphaTab.PlayerMode.EnabledExternalMedia,
+            enableCursor: true,
+            enableAnimatedBeatCursor: true,
+            enableUserInteraction: true,
+            enableSeekToClick: true,
+            enablePlaybackRangeSelection: true,
+            resetPlaybackRangeOnClick: false,
+            scrollElement,
+            scrollMode: alphaTab.ScrollMode.Continuous,
+            // Keep some room above the followed system instead of pinning it to the top edge.
+            scrollOffsetY: -48,
+          },
+        } as alphaTab.json.SettingsJson),
+    );
+    const api = this.api;
+    this.listen(api.midiLoaded, () => this.zone.run(() => this.updateTimeline()));
+    this.listen<alphaTab.model.Beat>(api.beatMouseDown, (beat) =>
+      this.beatListeners.forEach((fn) => fn(beat.voice.bar.index)),
+    );
+    this.listen<alphaTab.synth.PlaybackRangeChangedEventArgs>(api.playbackRangeChanged, (e) =>
+      this.zone.run(() => this.rangeListeners.forEach((fn) => fn(e.playbackRange))),
+    );
+    this.listen(api.playerReady, () => this.zone.run(() => this.playerReady.set(true)));
+    this.listen<alphaTab.synth.PlayerStateChangedEventArgs>(api.playerStateChanged, (e) =>
+      this.zone.run(() => this.playerPlaying.set(e.state === alphaTab.synth.PlayerState.Playing)),
+    );
+    this.listen(api.error, (e) => this.zone.run(() => this.error.set(e.message)));
+    this.listen(api.renderStarted, () => this.zone.run(() => this.loading.set(true)));
+    this.listen(api.renderFinished, () => this.zone.run(() => this.loading.set(false)));
+    this.playerMode.set('external');
+    this.playerReady.set(false);
+    this.playerPlaying.set(false);
+    this.ready.set(true);
+  }
+
+  /** Called with the bar index when the user presses a beat, right before alphaTab seeks to it. */
+  onBeatMouseDown(fn: (barIndex: number) => void): () => void {
+    this.beatListeners.add(fn);
+    return () => this.beatListeners.delete(fn);
+  }
+
+  /** Called when the playback range changes, e.g. after the user drags over bars. */
+  onPlaybackRangeChanged(fn: (range: alphaTab.synth.PlaybackRange | null) => void): () => void {
+    this.rangeListeners.add(fn);
+    return () => this.rangeListeners.delete(fn);
+  }
+
+  /**
+   * Swaps alphaTab's player. alphaTab destroys the old player and creates a new one, which
+   * reloads the MIDI (and for the synth the soundfont); `playerReady` turns true when done.
+   */
+  setPlayerMode(mode: TabPlayerMode): void {
+    const api = this.api;
+    if (!api || mode === this.playerMode()) {
+      return;
+    }
+    this.playerReady.set(false);
+    this.playerPlaying.set(false);
+    this.playerMode.set(mode);
+    const player = api.settings.player;
+    if (mode === 'synth') {
+      player.soundFont = SOUNDFONT_URL;
+      player.playerMode = alphaTab.PlayerMode.EnabledSynthesizer;
+    } else {
+      player.playerMode = alphaTab.PlayerMode.EnabledExternalMedia;
+    }
+    api.updateSettings();
+  }
+
+  async loadUrl(url: string, name: string): Promise<void> {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`Could not fetch ${url} (${res.status})`);
+      }
+      this.loadBytes(new Uint8Array(await res.arrayBuffer()), name);
+    } catch (e) {
+      this.error.set(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async loadFile(file: File): Promise<void> {
+    this.loadBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+  }
+
+  loadBytes(bytes: Uint8Array, name: string): void {
+    const api = this.api;
+    if (!api) {
+      return;
+    }
+    this.error.set(null);
+    try {
+      const score = alphaTab.importer.ScoreLoader.loadScoreFromBytes(bytes, api.settings);
+      const tracks = score.tracks.map((t) => ({
+        index: t.index,
+        name: t.name || `Track ${t.index + 1}`,
+        isPercussion: t.isPercussion,
+      }));
+      const drums = tracks.find((t) => t.isPercussion) ?? tracks[0];
+      this.timeline.set(null);
+      this.fileName.set(name);
+      this.title.set([score.artist, score.title].filter(Boolean).join(' – ') || name);
+      this.songTitle.set(score.title?.trim() || null);
+      this.artist.set(score.artist?.trim() || null);
+      this.tracks.set(tracks);
+      this.selectedTrack.set(drums?.index ?? null);
+      this.updateDrumKey(drums ? score.tracks[drums.index] : undefined);
+      this.loading.set(true);
+      api.renderScore(score, drums ? [drums.index] : undefined);
+    } catch (e) {
+      this.loading.set(false);
+      this.error.set(`Could not load ${name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  selectTrack(index: number): void {
+    const track = this.api?.score?.tracks[index];
+    if (!track) {
+      return;
+    }
+    this.selectedTrack.set(index);
+    this.updateDrumKey(track);
+    this.api!.renderTracks([track]);
+  }
+
+  /** Replaces all sync points of the score and lets the player pick them up. */
+  applySyncPoints(points: FlatSyncPointLike[]): void {
+    const api = this.api;
+    if (!api?.score) {
+      return;
+    }
+    api.score.applyFlatSyncPoints(points);
+    api.updateSyncPoints();
+  }
+
+  ngOnDestroy(): void {
+    this.destroyApi();
+  }
+
+  destroyApi(): void {
+    this.apiListeners.splice(0).forEach((off) => off());
+    this.api?.destroy();
+    this.api = null;
+    this.ready.set(false);
+    this.playerReady.set(false);
+    this.playerPlaying.set(false);
+  }
+
+  private listen<T>(
+    emitter: alphaTab.IEventEmitterOfT<T> | alphaTab.IEventEmitter,
+    fn: (e: T) => void,
+  ): void {
+    this.apiListeners.push((emitter as alphaTab.IEventEmitterOfT<T>).on(fn));
+  }
+
+  private updateDrumKey(track: alphaTab.model.Track | undefined): void {
+    const drums = track?.isPercussion ? track : undefined;
+    this.drumKey.set(drums ? buildDrumKey(drums) : []);
+    this.drumMarkings.set(drums ? buildMarkings(drums) : []);
+  }
+
+  private updateTimeline(): void {
+    const score = this.api?.score;
+    const bars = this.api?.tickCache?.masterBars ?? [];
+    if (!score || bars.length === 0) {
+      this.timeline.set(null);
+      return;
+    }
+    // The last played bar may be a repeated bar; sync points address it by occurrence.
+    const last = bars[bars.length - 1].masterBar;
+    const occurrence = bars.filter((b) => b.masterBar === last).length - 1;
+    const times = barTimesFromTicks(
+      bars.map((b) => ({
+        barIndex: b.masterBar.index,
+        start: b.start,
+        end: b.end,
+        tempoChanges: b.tempoChanges,
+        beats: b.masterBar.timeSignatureNumerator,
+      })),
+      score.tempo,
+    );
+    const timeline: ScoreTimeline = {
+      fileBpm: score.tempo,
+      // From the tempo map rather than the MIDI event: that one depends on the player mode,
+      // the playback speed and sync points.
+      scoreEndMs: times.at(-1)?.endMs ?? 0,
+      end: { barIndex: last.index, barOccurrence: occurrence, barPosition: 1 },
+      bars: times,
+    };
+    // The MIDI is reloaded when the player is swapped; keep the timeline if nothing changed.
+    if (JSON.stringify(timeline) !== JSON.stringify(this.timeline())) {
+      this.timeline.set(timeline);
+    }
+  }
+}

@@ -1,0 +1,152 @@
+<header class="topbar">
+  <div class="brand"><img src="logo.svg" alt="" width="26" height="26" />Pocket</div>
+
+  <div class="group">
+    <label class="file button" title="Open a Guitar Pro file">
+      Open tab…
+      <input
+        type="file"
+        accept=".gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8"
+        (change)="onFilePicked($event)"
+        hidden
+      />
+    </label>
+    <select aria-label="Sample tabs" (change)="onSamplePicked($event)" [disabled]="!tab.ready()">
+      <option value="">Samples…</option>
+      @for (s of samples; track s.url) {
+        <option [value]="s.url">{{ s.name }}</option>
+      }
+    </select>
+    @if (tab.tracks().length) {
+      <select aria-label="Track" [value]="tab.selectedTrack()" (change)="onTrackPicked($event)">
+        @for (t of tab.tracks(); track t.index) {
+          <option [value]="t.index" [selected]="t.index === tab.selectedTrack()">
+            {{ t.isPercussion ? '🥁 ' : '' }}{{ t.name }}
+          </option>
+        }
+      </select>
+    }
+    <button
+      type="button"
+      title="Drum key: what the symbols mean (K)"
+      [class.active]="showDrumKey()"
+      (click)="showDrumKey.set(!showDrumKey())"
+    >
+      🥁 Key
+    </button>
+  </div>
+
+  <div class="group grow">
+    @if (!auth.isLoggedIn()) {
+      <button type="button" class="primary" (click)="auth.login()">Log in with Spotify</button>
+    } @else if (!player.deviceId()) {
+      <button
+        type="button"
+        class="primary"
+        (click)="player.connect()"
+        [disabled]="player.status() === 'connecting'"
+      >
+        {{ player.status() === 'connecting' ? 'Connecting…' : 'Connect player' }}
+      </button>
+    } @else {
+      <app-track-search />
+    }
+  </div>
+
+  @if (showTransport()) {
+    <div class="group transport">
+      <button
+        type="button"
+        [title]="playback.loop() ? 'Back to the loop start' : 'Back to the start'"
+        (click)="playback.toStart()"
+        [disabled]="!playback.canPlay()"
+      >
+        ⏮
+      </button>
+      <button
+        type="button"
+        title="Back 5 s"
+        (click)="playback.seekBy(-5000)"
+        [disabled]="!playback.canPlay()"
+      >
+        −5s
+      </button>
+      <button
+        type="button"
+        class="play"
+        [class.counting]="playback.countingIn()"
+        [title]="playback.playing() ? 'Pause' : 'Play'"
+        (click)="playback.togglePlay()"
+        [disabled]="!playback.canPlay()"
+      >
+        {{ playback.playing() ? '❚❚' : '▶' }}
+      </button>
+      <button
+        type="button"
+        title="Forward 5 s"
+        (click)="playback.seekBy(5000)"
+        [disabled]="!playback.canPlay()"
+      >
+        +5s
+      </button>
+      <span class="time">{{ position() }} / {{ duration() }}</span>
+      @if (!spotifyMode()) {
+        <span class="badge" title="alphaTab's synthesizer plays the tab">
+          Synth {{ playback.speed() * 100 | number: '1.0-0' }}%
+        </span>
+      }
+      @if (playback.loopBars(); as bars) {
+        <span class="badge" title="Looping (L or Clear to end)">
+          ⟲ {{ bars.from }}{{ bars.from === bars.to ? '' : '–' + bars.to }}
+        </span>
+      }
+      <label class="volume" title="Volume">
+        <span aria-hidden="true">{{ player.volume() === 0 ? '🔇' : '🔊' }}</span>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          aria-label="Volume"
+          [value]="volumePercent()"
+          (input)="onVolume($any($event.target).value)"
+        />
+      </label>
+    </div>
+  }
+
+  @if (auth.isLoggedIn()) {
+    <button type="button" class="link" (click)="logout()">Log out</button>
+  }
+</header>
+
+@if (player.track(); as t) {
+  <div class="nowplaying">
+    @if (t.imageUrl) {
+      <img [src]="t.imageUrl" alt="" width="24" height="24" />
+    }
+    <span
+      ><strong>{{ t.name }}</strong> · {{ t.artists }}</span
+    >
+    @if (tab.title()) {
+      <span class="muted">↔ {{ tab.title() }}</span>
+    }
+  </div>
+}
+
+@if (player.error() || tab.error(); as err) {
+  <div class="error" role="alert">{{ err }}</div>
+}
+
+<main class="content">
+  <app-tab-view class="tab" />
+  @if (showDrumKey()) {
+    <app-drum-key-panel class="drum-key" (closed)="showDrumKey.set(false)" />
+  }
+  <aside class="panel">
+    <app-practice-panel />
+    @if (spotifyMode()) {
+      <app-sync-panel />
+    }
+  </aside>
+</main>
