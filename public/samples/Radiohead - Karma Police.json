@@ -1,0 +1,8 @@
+{
+  "spotify": {
+    "bpmOverride": null,
+    "startOffsetMs": 1000,
+    "syncPoints": [],
+    "latencyMs": 0
+  }
+}

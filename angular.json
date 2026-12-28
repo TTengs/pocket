@@ -29,11 +29,6 @@
                 "input": "public"
               },
               {
-                "glob": "*.gp",
-                "input": ".",
-                "output": "samples"
-              },
-              {
                 "glob": "**/*",
                 "input": "node_modules/@coderline/alphatab/dist/font",
                 "output": "alphatab/font"

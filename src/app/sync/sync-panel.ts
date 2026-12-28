@@ -2,6 +2,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { SpotifyPlayerService } from '../spotify/spotify-player.service';
 import { AlphaTabService } from '../tab/alphatab.service';
 import { formatMs } from '../util/format';
+import { PlaybackService } from '../practice/playback.service';
 import { SyncService } from './sync.service';
 import {
   BarSyncPoint,
@@ -39,6 +40,22 @@ const PREROLL_MS = 2_000;
           <button type="button" class="link" (click)="sync.setBpmOverride(null)">reset</button>
         }
       </p>
+    </section>
+
+    <section>
+      <button type="button" class="primary wide" [disabled]="!tab.fileName()" (click)="save()">
+        Save timing for {{ playback.mode() === 'synth' ? 'Synth' : 'Spotify' }}
+      </button>
+      @if (sync.saved()) {
+        <p class="hint">Saved for this tab and playback type.</p>
+      }
+      <p class="hint">
+        Choose <code>public/samples</code> once when prompted. Supported browsers can update the
+        companion JSON directly; other browsers download it for placing in that folder.
+      </p>
+      @if (!tab.fileName()) {
+        <p class="hint">Load a tab to save timing settings.</p>
+      }
     </section>
 
     <section>
@@ -207,6 +224,8 @@ const PREROLL_MS = 2_000;
       <dl>
         <dt>Tab</dt>
         <dd>{{ tab.fileName() ?? '–' }}</dd>
+        <dt>Playback type</dt>
+        <dd>{{ playback.mode() === 'synth' ? 'Synth' : 'Spotify' }}</dd>
         <dt>Spotify</dt>
         <dd>{{ player.track()?.name ?? '–' }}</dd>
         <dt>Playing at</dt>
@@ -214,9 +233,7 @@ const PREROLL_MS = 2_000;
         <dt>Tab ends at</dt>
         <dd>{{ tabEnd() }}</dd>
       </dl>
-      @if (!sync.songKey()) {
-        <p class="hint">Settings are saved per Spotify track + tab file once both are loaded.</p>
-      }
+      <p class="hint">Settings are saved per tab file and playback type.</p>
     </section>
   `,
   styleUrl: './sync-panel.scss',
@@ -225,9 +242,14 @@ export class SyncPanelComponent {
   protected readonly sync = inject(SyncService);
   protected readonly player = inject(SpotifyPlayerService);
   protected readonly tab = inject(AlphaTabService);
+  protected readonly playback = inject(PlaybackService);
 
   protected readonly minBpm = MIN_BPM;
   protected readonly maxBpm = MAX_BPM;
+
+  protected async save(): Promise<void> {
+    await this.sync.saveTabSettings();
+  }
   protected readonly latencyMin = LATENCY_MIN_MS;
   protected readonly latencyMax = LATENCY_MAX_MS;
   protected readonly nudges = [-100, -10, 10, 100];

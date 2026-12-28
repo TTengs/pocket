@@ -14,12 +14,6 @@ export interface SampleTab {
   url: string;
 }
 
-/** The test files in the repo root, copied to /samples by angular.json. */
-export const SAMPLE_TABS: SampleTab[] = [
-  { name: 'creep.gp', url: '/samples/creep.gp' },
-  { name: 'karma-police.gp', url: '/samples/karma-police.gp' },
-];
-
 export type TabPlayerMode = 'external' | 'synth';
 
 export const SOUNDFONT_URL = '/alphatab/soundfont/sonivox.sf2';
@@ -36,6 +30,7 @@ export class AlphaTabService implements OnDestroy {
   private api: alphaTab.AlphaTabApi | null = null;
   private readonly apiListeners: (() => void)[] = [];
 
+  readonly samples = signal<SampleTab[]>([]);
   readonly ready = signal(false);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
@@ -59,6 +54,23 @@ export class AlphaTabService implements OnDestroy {
 
   private readonly beatListeners = new Set<(barIndex: number) => void>();
   private readonly rangeListeners = new Set<(range: alphaTab.synth.PlaybackRange | null) => void>();
+
+  constructor() {
+    void this.loadSamples();
+  }
+
+  private async loadSamples(): Promise<void> {
+    try {
+      const response = await fetch('/manifest.json');
+      if (!response.ok) {
+        throw new Error(`Could not load sample manifest (${response.status})`);
+      }
+      const samples = (await response.json()) as SampleTab[];
+      this.samples.set(samples);
+    } catch (error) {
+      console.error(error);
+    }
+  }
 
   get instance(): alphaTab.AlphaTabApi | null {
     return this.api;

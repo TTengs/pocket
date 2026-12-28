@@ -5,7 +5,7 @@ import { SpotifyPlayerService } from '../spotify/spotify-player.service';
 import { TrackSearchComponent } from '../spotify/track-search';
 import { SyncPanelComponent } from '../sync/sync-panel';
 import { SyncService } from '../sync/sync.service';
-import { AlphaTabService, SAMPLE_TABS } from '../tab/alphatab.service';
+import { AlphaTabService } from '../tab/alphatab.service';
 import { DrumKeyPanelComponent } from '../tab/drum-key-panel';
 import { TabViewComponent } from '../tab/tab-view';
 import { formatMs } from '../util/format';
@@ -37,7 +37,6 @@ export class PracticeComponent {
   protected readonly playback = inject(PlaybackService);
   private readonly syncPanel = viewChild(SyncPanelComponent);
 
-  protected readonly samples = SAMPLE_TABS;
   protected readonly showDrumKey = signal(false);
   protected readonly now = signal(performance.now());
   protected readonly position = computed(() => {
@@ -71,7 +70,7 @@ export class PracticeComponent {
 
   protected onSamplePicked(event: Event): void {
     const select = event.target as HTMLSelectElement;
-    const sample = this.samples.find((s) => s.url === select.value);
+    const sample = this.tab.samples().find((s) => s.url === select.value);
     if (sample) {
       void this.tab.loadUrl(sample.url, sample.name);
     }

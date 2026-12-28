@@ -34,7 +34,6 @@ import {
   upsertSyncPoint,
   reportedToMedia,
   scoreToMedia,
-  songSettingsKey,
   toFlatSyncPoints,
 } from './timing';
 
@@ -44,7 +43,6 @@ const UPDATE_INTERVAL_MS = 50;
 const END_GUARD_MS = 30;
 /** A seek request from alphaTab is only honoured this long after the user pressed a beat. */
 const USER_SEEK_WINDOW_MS = 1_500;
-const LATENCY_KEY = 'pocket.latencyMs';
 /** Jump back to the loop start this long before the loop end (one update interval of slack). */
 const LOOP_WRAP_LEAD_MS = 20;
 /** Ignore further loop wraps this long after one, until Spotify reports the new position. */
@@ -60,6 +58,50 @@ const DEFAULT_SONG_SETTINGS: SongSyncSettings = {
   startOffsetMs: 0,
   syncPoints: [],
 };
+
+export type PlaybackType = 'spotify' | 'synth';
+
+interface TabTimingSettings extends SongSyncSettings {
+  latencyMs: number;
+}
+
+interface TabTimingFile {
+  spotify?: TabTimingSettings;
+  synth?: TabTimingSettings;
+}
+
+interface BrowserFileSystemHandle {
+  kind: 'file' | 'directory';
+  queryPermission?(options?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>;
+  requestPermission?(options?: { mode?: 'read' | 'readwrite' }): Promise<PermissionState>;
+}
+
+interface BrowserDirectoryHandle extends BrowserFileSystemHandle {
+  kind: 'directory';
+  getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<BrowserDirectoryHandle>;
+  getFileHandle(name: string, options?: { create?: boolean }): Promise<BrowserFileHandle>;
+}
+
+interface BrowserFileHandle extends BrowserFileSystemHandle {
+  kind: 'file';
+  getFile(): Promise<File>;
+  createWritable(): Promise<{
+    write(data: string | Blob): Promise<void>;
+    close(): Promise<void>;
+  }>;
+}
+
+declare global {
+  interface Window {
+    showDirectoryPicker?: (options?: {
+      mode?: 'read' | 'readwrite';
+      startIn?: 'desktop' | 'documents' | 'downloads' | 'public-samples';
+    }) => Promise<BrowserDirectoryHandle>;
+  }
+}
+
+const TIMING_FOLDER_DB = 'pocket-timing-folder';
+const TIMING_FOLDER_STORE = 'handles';
 
 /** A bar sync point as shown in the UI. */
 export interface SyncPointRow {
@@ -107,8 +149,10 @@ export class SyncService {
   private readonly tab = inject(AlphaTabService);
   private readonly zone = inject(NgZone);
 
-  /** Global latency correction in ms (positive = cursor waits, e.g. for Bluetooth). */
-  readonly latencyMs = signal(clampLatency(Number(localStorage.getItem(LATENCY_KEY) ?? 0)));
+  /** Latency correction in ms (positive = cursor waits, e.g. for Bluetooth). */
+  readonly latencyMs = signal(0);
+  readonly playbackType = signal<PlaybackType>('spotify');
+  readonly saved = signal(false);
   readonly bpmOverride = signal<number | null>(null);
   readonly startOffsetMs = signal(0);
   /** Bars pinned to a point in the recording (per song), for recordings that drift from the tab. */
@@ -133,11 +177,10 @@ export class SyncService {
     return file === null ? this.bpmOverride() : effectiveBpm(file, this.bpmOverride());
   });
 
-  /** Settings are stored per Spotify track + tab file combination. */
+  /** Settings are stored per tab file and playback type. */
   readonly songKey = computed(() => {
-    const track = this.spotify.track();
     const file = this.tab.fileName();
-    return track && file ? songSettingsKey(track.id, file) : null;
+    return file ? `${file}.${this.playbackType()}` : null;
   });
 
   readonly anchors = computed<Anchor[]>(() => {
@@ -199,26 +242,12 @@ export class SyncService {
       pause: () => undefined,
     };
 
-    // Load per-song settings whenever the Spotify track / tab combination changes.
+    // Load per-tab settings whenever the tab or playback type changes.
     effect(() => {
-      const key = this.songKey();
-      untracked(() => this.loadSongSettings(key));
+      const file = this.tab.fileName();
+      const playbackType = this.playbackType();
+      untracked(() => this.loadTabSettings(file, playbackType));
     });
-
-    // Persist per-song settings.
-    effect(() => {
-      const key = this.songKey();
-      const settings: SongSyncSettings = {
-        bpmOverride: this.bpmOverride(),
-        startOffsetMs: this.startOffsetMs(),
-        syncPoints: this.syncPoints(),
-      };
-      if (key) {
-        localStorage.setItem(key, JSON.stringify(settings));
-      }
-    });
-
-    effect(() => localStorage.setItem(LATENCY_KEY, String(this.latencyMs())));
 
     // Re-apply sync points whenever the mapping or the loaded tab changes.
     effect(() => {
@@ -277,10 +306,12 @@ export class SyncService {
 
   setBpmOverride(bpm: number | null): void {
     this.bpmOverride.set(isValidBpm(bpm) ? bpm : null);
+    this.saved.set(false);
   }
 
   setStartOffset(ms: number): void {
     this.startOffsetMs.set(Number.isFinite(ms) ? Math.round(ms) : 0);
+    this.saved.set(false);
   }
 
   /** Sets bar 1 to the current (latency corrected) Spotify position. */
@@ -290,6 +321,62 @@ export class SyncService {
 
   setLatency(ms: number): void {
     this.latencyMs.set(clampLatency(Math.round(ms)));
+    this.saved.set(false);
+  }
+
+  setPlaybackType(playbackType: PlaybackType): void {
+    if (playbackType === this.playbackType()) {
+      return;
+    }
+    this.playbackType.set(playbackType);
+  }
+
+  async saveTabSettings(): Promise<boolean> {
+    const file = this.tab.fileName();
+    if (!file) {
+      return false;
+    }
+    const settings: TabTimingSettings = {
+      bpmOverride: this.bpmOverride(),
+      startOffsetMs: this.startOffsetMs(),
+      syncPoints: this.syncPoints(),
+      latencyMs: this.latencyMs(),
+    };
+    const timingFile = await this.readTabTimingFile(file);
+    timingFile[this.playbackType()] = settings;
+    const json = `${JSON.stringify(timingFile, null, 2)}\n`;
+    const companionName = `${file}.json`;
+    const directory = await getSavedTimingDirectory();
+    if (directory) {
+      const permission = await directory.requestPermission?.({ mode: 'readwrite' });
+      if (permission === 'granted') {
+        const handle = await directory.getFileHandle(companionName, { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(json);
+        await writable.close();
+        this.saved.set(true);
+        return true;
+      }
+    }
+    if (!window.showDirectoryPicker) {
+      downloadTimingFile(companionName, json);
+      this.saved.set(true);
+      return true;
+    }
+    try {
+      const picked = await window.showDirectoryPicker({ mode: 'readwrite' });
+      await saveTimingDirectory(picked);
+      const handle = await picked.getFileHandle(companionName, { create: true });
+      const writable = await handle.createWritable();
+      await writable.write(json);
+      await writable.close();
+      this.saved.set(true);
+      return true;
+    } catch {
+      downloadTimingFile(companionName, json);
+      this.saved.set(true);
+      return true;
+    }
   }
 
   /**
@@ -371,6 +458,7 @@ export class SyncService {
     this.tapState = undo.state;
     this.lastTap.set(undo.feedback);
     this.canUndoTap.set(this.tapUndo.length > 0);
+    this.saved.set(false);
   }
 
   /** Ends the current tap-along run; the next tap starts a new one. */
@@ -393,6 +481,7 @@ export class SyncService {
       // The start offset is the implicit first point; drop the new one if it comes before it.
       mediaMs > this.startOffsetMs() ? upsertSyncPoint(points, point, timeline) : points,
     );
+    this.saved.set(false);
   }
 
   setSyncPointTime(point: BarSyncPoint, mediaMs: number): void {
@@ -403,6 +492,7 @@ export class SyncService {
     this.syncPoints.update((points) =>
       upsertSyncPoint(points, { ...point, mediaMs: Math.round(mediaMs) }, timeline),
     );
+    this.saved.set(false);
   }
 
   removeSyncPoint(point: BarSyncPoint): void {
@@ -411,11 +501,13 @@ export class SyncService {
         (p) => p.barIndex !== point.barIndex || p.barOccurrence !== point.barOccurrence,
       ),
     );
+    this.saved.set(false);
   }
 
   clearSyncPoints(): void {
     this.syncPoints.set([]);
     this.resetTaps();
+    this.saved.set(false);
   }
 
   /** Current media position (what the cursor shows) in ms. */
@@ -423,25 +515,46 @@ export class SyncService {
     return reportedToMedia(this.spotify.positionNow(), this.latencyMs());
   }
 
-  private loadSongSettings(key: string | null): void {
-    let settings = DEFAULT_SONG_SETTINGS;
-    if (key) {
-      try {
-        const raw = localStorage.getItem(key);
-        if (raw) {
-          settings = {
-            ...DEFAULT_SONG_SETTINGS,
-            ...(JSON.parse(raw) as Partial<SongSyncSettings>),
-          };
-        }
-      } catch {
-        // Corrupt entry: fall back to defaults.
-      }
+  private async loadTabSettings(file: string | null, playbackType: PlaybackType): Promise<void> {
+    let settings: TabTimingSettings = {
+      ...DEFAULT_SONG_SETTINGS,
+      latencyMs: 0,
+    };
+    if (file) {
+      const timingFile = await this.readTabTimingFile(file);
+      settings = timingFile[playbackType] ?? settings;
     }
     this.bpmOverride.set(isValidBpm(settings.bpmOverride) ? settings.bpmOverride : null);
     this.startOffsetMs.set(Number(settings.startOffsetMs) || 0);
     this.syncPoints.set(sanitizeSyncPoints(settings.syncPoints));
+    this.latencyMs.set(clampLatency(Number(settings.latencyMs) || 0));
+    this.saved.set(false);
     this.resetTaps();
+  }
+
+  private async readTabTimingFile(file: string): Promise<TabTimingFile> {
+    let timingFile: TabTimingFile = {};
+    try {
+      const response = await fetch(`/samples/${encodeURIComponent(`${file}.json`)}`);
+      if (response.ok) {
+        timingFile = (await response.json()) as TabTimingFile;
+      }
+    } catch {
+      // Fall through to the selected local folder.
+    }
+    const directory = await getSavedTimingDirectory();
+    if (directory) {
+      const permission = await directory.queryPermission?.({ mode: 'read' });
+      if (permission === 'granted') {
+        try {
+          const handle = await directory.getFileHandle(`${file}.json`);
+          timingFile = JSON.parse(await (await handle.getFile()).text()) as TabTimingFile;
+        } catch {
+          // Public asset remains the fallback.
+        }
+      }
+    }
+    return timingFile;
   }
 
   private applyAnchors(anchors: Anchor[]): void {
@@ -500,6 +613,7 @@ export class SyncService {
         void this.spotify.seek(mediaToReported(loop.startMs, this.latencyMs()));
       }
     }
+
     if (!force && !this.spotify.playing() && !Number.isNaN(this.lastPushed)) {
       // While paused only push when the position changed (e.g. after a seek).
       if (Math.abs(this.mediaPosition() - this.lastPushed) < 1) {
@@ -524,4 +638,47 @@ export class SyncService {
       this.cursorBar.set(bar);
     }
   }
+}
+
+async function getSavedTimingDirectory(): Promise<BrowserDirectoryHandle | null> {
+  const db = await openTimingFolderDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(TIMING_FOLDER_STORE, 'readonly').objectStore(TIMING_FOLDER_STORE).get('directory');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () =>
+      resolve((request.result as BrowserDirectoryHandle | undefined) ?? null);
+  });
+}
+
+async function saveTimingDirectory(directory: BrowserDirectoryHandle): Promise<void> {
+  const db = await openTimingFolderDb();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction(TIMING_FOLDER_STORE, 'readwrite');
+    transaction.objectStore(TIMING_FOLDER_STORE).put(directory, 'directory');
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+function openTimingFolderDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(TIMING_FOLDER_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(TIMING_FOLDER_STORE)) {
+        db.createObjectStore(TIMING_FOLDER_STORE);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function downloadTimingFile(name: string, json: string): void {
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
 }

@@ -318,6 +318,7 @@ export class PlaybackService {
     if (mode === 'synth') {
       this.stopCountIn();
       void this.spotify.pause();
+      this.sync.setPlaybackType('synth');
       this.sync.enabled.set(false);
       api.pause();
       this.pendingTick = tick;
@@ -332,6 +333,7 @@ export class PlaybackService {
     api.isLooping = false;
     this.muteDrumTrack(false);
     this.pendingTick = null;
+    this.sync.setPlaybackType('spotify');
     this.mode.set('spotify');
     this.tab.setPlayerMode('external');
     this.sync.enabled.set(true);

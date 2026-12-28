@@ -13,7 +13,7 @@
     </label>
     <select aria-label="Sample tabs" (change)="onSamplePicked($event)" [disabled]="!tab.ready()">
       <option value="">Samples…</option>
-      @for (s of samples; track s.url) {
+      @for (s of tab.samples(); track s.url) {
         <option [value]="s.url">{{ s.name }}</option>
       }
     </select>
@@ -145,8 +145,6 @@
   }
   <aside class="panel">
     <app-practice-panel />
-    @if (spotifyMode()) {
-      <app-sync-panel />
-    }
+    <app-sync-panel />
   </aside>
 </main>
