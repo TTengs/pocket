@@ -1,0 +1,38 @@
+<form class="search" (ngSubmit)="search()">
+  <input
+    type="search"
+    name="q"
+    placeholder="Search Spotify…"
+    [(ngModel)]="query"
+    [disabled]="!spotifyPlayerService.deviceId()"
+    autocomplete="off"
+  />
+  <button type="submit" [disabled]="!spotifyPlayerService.deviceId() || !query().trim() || busy()">
+    Search
+  </button>
+</form>
+@if (open() && (results().length || error())) {
+  <div class="results" role="listbox">
+    @if (error()) {
+      <div class="error">{{ error() }}</div>
+    }
+    @for (track of results(); track track.id) {
+      <button
+        type="button"
+        class="result"
+        role="option"
+        [attr.aria-selected]="false"
+        (click)="play(track)"
+      >
+        @if (track.imageUrl) {
+          <img [src]="track.imageUrl" alt="" width="40" height="40" />
+        }
+        <span class="meta">
+          <span class="name">{{ track.name }}</span>
+          <span class="artist">{{ track.artists }} · {{ track.album }}</span>
+        </span>
+      </button>
+    }
+    <button type="button" class="close" (click)="open.set(false)">Close</button>
+  </div>
+}

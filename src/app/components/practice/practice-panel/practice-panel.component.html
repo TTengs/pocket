@@ -1,0 +1,136 @@
+<section>
+  <h3>Playback</h3>
+  <div class="segmented" role="radiogroup" aria-label="Playback source">
+    @for (m of modes; track m.value) {
+      <button
+        type="button"
+        role="radio"
+        [attr.aria-checked]="playbackService.mode() === m.value"
+        [class.active]="playbackService.mode() === m.value"
+        [disabled]="!alphaTabService.timeline()"
+        [title]="m.title"
+        (click)="setMode(m.value)"
+      >
+        {{ m.label }}
+      </button>
+    }
+  </div>
+  @if (playbackService.mode() === PlaybackMode.Synth) {
+    <label class="row">
+      <span>Speed</span>
+      <output>{{ speedPercent() }}% · {{ playbackService.synthBpm() ?? '–' }} BPM</output>
+    </label>
+    <input
+      type="range"
+      class="wide"
+      aria-label="Speed"
+      [min]="minSpeed"
+      [max]="maxSpeed"
+      step="5"
+      [value]="speedPercent()"
+      (input)="playbackService.setSpeed(+$any($event.target).value / 100)"
+    />
+    <div class="nudge">
+      @for (p of speedPresets; track p) {
+        <button
+          type="button"
+          [class.active]="speedPercent() === p"
+          (click)="playbackService.setSpeed(p / 100)"
+        >
+          {{ p }}%
+        </button>
+      }
+    </div>
+    <label class="check">
+      <input
+        type="checkbox"
+        [checked]="playbackService.metronome()"
+        (change)="playbackService.metronome.set($any($event.target).checked)"
+      />
+      Metronome
+    </label>
+    <label class="check">
+      <input
+        type="checkbox"
+        [checked]="playbackService.muteDrums()"
+        (change)="playbackService.muteDrums.set($any($event.target).checked)"
+      />
+      Mute drums (play along)
+    </label>
+    @if (!alphaTabService.playerReady()) {
+      <p class="hint">Loading sounds…</p>
+    }
+  } @else {
+    <p class="hint">
+      Spotify can't change speed: switch to the synth to practise slower with the tab's own sounds.
+    </p>
+  }
+  <label class="check">
+    <input
+      type="checkbox"
+      [checked]="playbackService.countIn()"
+      (change)="playbackService.countIn.set($any($event.target).checked)"
+    />
+    Count-in (one bar)
+  </label>
+</section>
+
+<section>
+  <h3>Loop</h3>
+  <div class="loop">
+    <label>
+      <span>From bar</span>
+      <input
+        #from
+        type="number"
+        min="1"
+        step="1"
+        [value]="playbackService.loopBars()?.from ?? ''"
+        (keydown.enter)="loopBars(from.value, to.value)"
+      />
+    </label>
+    <label>
+      <span>To bar</span>
+      <input
+        #to
+        type="number"
+        min="1"
+        step="1"
+        [value]="playbackService.loopBars()?.to ?? ''"
+        (keydown.enter)="loopBars(from.value, to.value)"
+      />
+    </label>
+    <button
+      type="button"
+      [disabled]="!alphaTabService.timeline()"
+      (click)="loopBars(from.value, to.value)"
+    >
+      Set
+    </button>
+  </div>
+  <div class="buttons">
+    <button
+      type="button"
+      [disabled]="!alphaTabService.timeline()"
+      title="Loop the bar under the cursor (L)"
+      (click)="playbackService.loopCurrentBar()"
+    >
+      Loop current bar
+    </button>
+    <button
+      type="button"
+      [disabled]="!playbackService.loop()"
+      (click)="playbackService.clearLoop()"
+    >
+      Clear
+    </button>
+  </div>
+  <p class="hint">
+    @if (playbackService.loopBars(); as bars) {
+      Looping bar{{ bars.from === bars.to ? '' : 's' }}
+      <strong>{{ bars.from }}{{ bars.from === bars.to ? '' : '–' + bars.to }}</strong
+      >.
+    }
+    Drag over bars in the tab to loop them; click outside the loop to end it.
+  </p>
+</section>

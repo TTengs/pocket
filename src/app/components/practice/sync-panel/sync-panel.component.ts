@@ -1,0 +1,103 @@
+import { Component, computed, inject, signal } from '@angular/core';
+import { PlaybackMode } from '../../../models/playback-mode.enum';
+import { AlphaTabService } from '../../../services/alphatab.service';
+import { SpotifyPlayerService } from '../../../services/spotify-player.service';
+import { SyncService } from '../../../services/sync.service';
+import { formatMs } from '../../../utils/format';
+import {
+  BarSyncPoint,
+  LATENCY_MAX_MS,
+  LATENCY_MIN_MS,
+  MAX_BPM,
+  MIN_BPM,
+  mediaToReported,
+} from '../../../utils/timing';
+
+const PREROLL_MS = 2_000;
+
+/** Controls for the timing model: BPM override, start offset, bar sync points and latency. */
+@Component({
+  selector: 'app-sync-panel',
+  templateUrl: './sync-panel.component.html',
+  styleUrls: ['../../../../styles/panel.scss', './sync-panel.component.scss'],
+})
+export class SyncPanelComponent {
+  protected readonly syncService = inject(SyncService);
+  protected readonly spotifyPlayerService = inject(SpotifyPlayerService);
+  protected readonly alphaTabService = inject(AlphaTabService);
+
+  protected readonly minBpm = MIN_BPM;
+  protected readonly maxBpm = MAX_BPM;
+  protected readonly latencyMin = LATENCY_MIN_MS;
+  protected readonly latencyMax = LATENCY_MAX_MS;
+  protected readonly nudges = [-100, -10, 10, 100];
+
+  protected readonly barInput = signal<number | null>(null);
+  protected readonly flash = signal(false);
+  private flashTimer: ReturnType<typeof setTimeout> | undefined;
+  protected readonly cursorBarNumber = computed(() => {
+    const bar = this.syncService.cursorBar();
+    return bar ? bar.barIndex + 1 : null;
+  });
+  protected readonly format = formatMs;
+
+  protected readonly playbackLabel = computed(() =>
+    this.syncService.playbackType() === PlaybackMode.Synth ? 'Synth' : 'Spotify',
+  );
+
+  protected readonly tabEnd = computed(() => {
+    const end = this.syncService.anchors().at(-1);
+    return end ? formatMs(end.mediaMs) : '–';
+  });
+
+  protected async save(): Promise<void> {
+    await this.syncService.saveTabSettings();
+  }
+
+  protected onBarInput(value: string): void {
+    const n = Number(value);
+    this.barInput.set(value.trim() !== '' && Number.isInteger(n) && n >= 1 ? n : null);
+  }
+
+  protected pin(): void {
+    if (this.syncService.addSyncPointAtCurrent(this.barInput())) {
+      this.barInput.set(null);
+    }
+  }
+
+  /** Taps react on pointer down: a click only fires on release, which is too late. */
+  protected onTapPointer(event: PointerEvent): void {
+    if (event.button === 0) {
+      event.preventDefault();
+      this.tapAt(event.timeStamp);
+    }
+  }
+
+  /** Keyboard activation of the focused button (Enter); pointer clicks are handled on pointerdown. */
+  protected onTapClick(event: MouseEvent): void {
+    if (event.detail === 0) {
+      this.tapAt(event.timeStamp);
+    }
+  }
+
+  /** Called for the T shortcut as well. */
+  public tapAt(timeStamp: number): void {
+    if (this.syncService.tap(timeStamp, this.barInput())) {
+      this.barInput.set(null);
+      this.flash.set(true);
+      clearTimeout(this.flashTimer);
+      this.flashTimer = setTimeout(() => this.flash.set(false), 120);
+    }
+  }
+
+  protected jumpTo(point: BarSyncPoint): void {
+    void this.spotifyPlayerService.seek(
+      mediaToReported(point.mediaMs - PREROLL_MS, this.syncService.latencyMs()),
+    );
+  }
+
+  protected onBpm(value: string): void {
+    const bpm = value.trim() === '' ? null : Number(value);
+    this.syncService.setBpmOverride(bpm);
+  }
+}
