@@ -28,7 +28,11 @@ npm install      # the project .npmrc points at the public npm registry
 npm start        # serves on http://127.0.0.1:4200
 ```
 
-Open **http://127.0.0.1:4200** (not `localhost`, or the Spotify redirect won't match).
+Open **http://localhost:4200**. YouTube refuses to embed some videos ("The video's owner doesn't
+allow it to be played in other apps", error 150) on a bare IP origin like `127.0.0.1`, while Spotify
+only accepts the `127.0.0.1` redirect URI. So `127.0.0.1` just forwards to `localhost` (including
+the Spotify callback), and the first time it carries the settings saved on `127.0.0.1` along. The
+timing folder chosen for _Save timing_ is per origin, so choose `public/samples` again once.
 
 Other scripts:
 

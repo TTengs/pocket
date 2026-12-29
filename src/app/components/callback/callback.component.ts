@@ -3,7 +3,10 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { SpotifyAuthService } from '../../services/spotify-auth.service';
 import { RouteNavigationService } from '../../services/route-navigation.service';
 
-/** Landing page for the Spotify OAuth redirect (http://127.0.0.1:4200/callback). */
+/**
+ * Landing page for the Spotify OAuth redirect. Spotify redirects to http://127.0.0.1:4200/callback,
+ * which index.html forwards to http://localhost:4200/callback, where the login was started.
+ */
 @Component({
   selector: 'app-callback',
   imports: [RouterLink],

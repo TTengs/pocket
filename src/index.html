@@ -6,6 +6,46 @@
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <script>
+      // YouTube refuses some embeds (error 150) on bare-IP origins such as 127.0.0.1, but Spotify
+      // only accepts a 127.0.0.1 redirect URI. So Pocket runs on localhost, and 127.0.0.1 only
+      // forwards there (keeping the OAuth code and state). On the first forward the pocket.*
+      // settings saved on 127.0.0.1 are carried over in the hash.
+      (() => {
+        const MIGRATE = '#pocket-migrate=';
+        const MOVED_KEY = 'pocket.movedToLocalhost';
+        if (location.hostname === '127.0.0.1') {
+          let hash = location.hash;
+          if (!localStorage.getItem(MOVED_KEY)) {
+            const saved = {};
+            for (let i = 0; i < localStorage.length; i++) {
+              const key = localStorage.key(i);
+              if (key?.startsWith('pocket.')) {
+                saved[key] = localStorage.getItem(key);
+              }
+            }
+            localStorage.setItem(MOVED_KEY, '1');
+            hash = MIGRATE + encodeURIComponent(JSON.stringify(saved));
+          }
+          const url = new URL(location.href);
+          url.hostname = 'localhost';
+          url.hash = hash;
+          location.replace(url.href);
+        } else if (location.hash.startsWith(MIGRATE)) {
+          try {
+            const saved = JSON.parse(decodeURIComponent(location.hash.slice(MIGRATE.length)));
+            for (const [key, value] of Object.entries(saved)) {
+              if (localStorage.getItem(key) === null) {
+                localStorage.setItem(key, value);
+              }
+            }
+          } catch {
+            // Nothing to import.
+          }
+          history.replaceState(null, '', location.pathname + location.search);
+        }
+      })();
+    </script>
   </head>
   <body>
     <app-root></app-root>
