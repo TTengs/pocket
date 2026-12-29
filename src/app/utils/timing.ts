@@ -460,17 +460,38 @@ export function clampLatency(latencyMs: number): number {
 }
 
 /**
- * Converts the position reported by Spotify into media time for the cursor.
+ * Converts the position reported by the player into media time for the cursor.
  * A positive latency means the sound reaches the ear later than reported (e.g. Bluetooth),
- * so the cursor is held back by that amount.
+ * so the cursor is held back by that amount. Latency is wall-clock time: at a playback `rate`
+ * other than 1 it covers `latency * rate` ms of the recording.
  */
-export function reportedToMedia(reportedMs: number, latencyMs: number): number {
-  return reportedMs - clampLatency(latencyMs);
+export function reportedToMedia(reportedMs: number, latencyMs: number, rate = 1): number {
+  return reportedMs - clampLatency(latencyMs) * rate;
 }
 
-/** Inverse of {@link reportedToMedia}: the Spotify position to seek to for a media time. */
-export function mediaToReported(mediaMs: number, latencyMs: number): number {
-  return Math.max(0, mediaMs + clampLatency(latencyMs));
+/** Inverse of {@link reportedToMedia}: the player position to seek to for a media time. */
+export function mediaToReported(mediaMs: number, latencyMs: number, rate = 1): number {
+  return Math.max(0, mediaMs + clampLatency(latencyMs) * rate);
+}
+
+/** Differences larger than this between a player report and the extrapolated position are jumps. */
+export const POSITION_JUMP_MS = 250;
+/** Share of a small difference that is corrected per player report. */
+export const POSITION_SMOOTHING = 0.3;
+
+/**
+ * Blends a coarse player report (e.g. YouTube's `getCurrentTime()`) into the extrapolated
+ * position: jumps (seeks, stalls) are taken as reported, small differences are corrected
+ * gradually so the cursor doesn't jitter.
+ */
+export function smoothPosition(
+  predictedMs: number,
+  reportedMs: number,
+  jumpMs = POSITION_JUMP_MS,
+  gain = POSITION_SMOOTHING,
+): number {
+  const diff = reportedMs - predictedMs;
+  return Math.abs(diff) > jumpMs ? reportedMs : predictedMs + diff * gain;
 }
 
 /**

@@ -25,6 +25,7 @@ import {
   reportedToMedia,
   ScoreTimeline,
   scoreToMedia,
+  smoothPosition,
   songSettingsKey,
   tempoRatio,
   toFlatSyncPoints,
@@ -184,6 +185,29 @@ describe('timing', () => {
       expect(clampLatency(-900)).toBe(-500);
       expect(clampLatency(Number.NaN)).toBe(0);
       expect(mediaToReported(100, -300)).toBe(0);
+    });
+
+    it('scales latency with the playback rate (latency is wall-clock time)', () => {
+      expect(reportedToMedia(10_000, 200, 0.5)).toBe(9_900);
+      expect(mediaToReported(9_900, 200, 0.5)).toBe(10_000);
+      expect(reportedToMedia(10_000, 200, 1.5)).toBe(9_700);
+    });
+  });
+
+  describe('smoothPosition', () => {
+    it('corrects small differences gradually', () => {
+      expect(smoothPosition(1_000, 1_100)).toBeCloseTo(1_030);
+      expect(smoothPosition(1_000, 900)).toBeCloseTo(970);
+    });
+
+    it('takes jumps as reported', () => {
+      expect(smoothPosition(1_000, 5_000)).toBe(5_000);
+      expect(smoothPosition(5_000, 1_000)).toBe(1_000);
+    });
+
+    it('honours custom thresholds', () => {
+      expect(smoothPosition(1_000, 1_100, 50)).toBe(1_100);
+      expect(smoothPosition(1_000, 1_100, 250, 1)).toBe(1_100);
     });
   });
 

@@ -9,10 +9,14 @@ button.active {
 
 .segmented {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
 
   button {
     border-radius: 0;
+
+    & + button {
+      border-left: none;
+    }
 
     &:first-child {
       border-radius: 4px 0 0 4px;
@@ -20,7 +24,6 @@ button.active {
 
     &:last-child {
       border-radius: 0 4px 4px 0;
-      border-left: none;
     }
 
     &.active {

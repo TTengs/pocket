@@ -5,6 +5,7 @@ import { PlayerStatus } from '../../models/player-status.enum';
 import { AlphaTabService } from '../../services/alphatab.service';
 import { PlaybackService } from '../../services/playback.service';
 import { SpotifyAuthService } from '../../services/spotify-auth.service';
+import { MediaSourceService } from '../../services/media-source.service';
 import { SpotifyPlayerService } from '../../services/spotify-player.service';
 import { SyncService } from '../../services/sync.service';
 import { formatMs } from '../../utils/format';
@@ -13,6 +14,7 @@ import { PracticePanelComponent } from './practice-panel/practice-panel.componen
 import { SyncPanelComponent } from './sync-panel/sync-panel.component';
 import { TabViewComponent } from './tab-view/tab-view.component';
 import { TrackSearchComponent } from './track-search/track-search.component';
+import { YouTubePanelComponent } from './youtube-panel/youtube-panel.component';
 
 @Component({
   selector: 'app-practice',
@@ -23,6 +25,7 @@ import { TrackSearchComponent } from './track-search/track-search.component';
     TrackSearchComponent,
     PracticePanelComponent,
     DrumKeyPanelComponent,
+    YouTubePanelComponent,
   ],
   templateUrl: './practice.component.html',
   styleUrl: './practice.component.scss',
@@ -34,12 +37,14 @@ import { TrackSearchComponent } from './track-search/track-search.component';
 export default class PracticeComponent {
   protected readonly spotifyAuthService = inject(SpotifyAuthService);
   protected readonly spotifyPlayerService = inject(SpotifyPlayerService);
+  protected readonly mediaSourceService = inject(MediaSourceService);
   protected readonly alphaTabService = inject(AlphaTabService);
   protected readonly syncService = inject(SyncService);
   protected readonly playbackService = inject(PlaybackService);
   private readonly syncPanel = viewChild(SyncPanelComponent);
 
   protected readonly PlayerStatus = PlayerStatus;
+  protected readonly PlaybackMode = PlaybackMode;
   protected readonly showDrumKey = signal(false);
   protected readonly now = signal(performance.now());
   protected readonly position = computed(() => {
@@ -47,20 +52,19 @@ export default class PracticeComponent {
     return formatMs(this.playbackService.positionMs(), false);
   });
   protected readonly volumePercent = computed(() =>
-    Math.round(this.spotifyPlayerService.volume() * 100),
+    Math.round(this.mediaSourceService.player().volume() * 100),
   );
   protected readonly duration = computed(() => {
     this.now();
-    this.spotifyPlayerService.durationMs();
+    this.mediaSourceService.player().durationMs();
     return formatMs(this.playbackService.durationMs(), false);
   });
   protected readonly showTransport = computed(
-    () =>
-      this.playbackService.mode() === PlaybackMode.Synth ||
-      this.spotifyPlayerService.deviceId() !== null,
+    () => !this.playbackService.externalMode() || this.mediaSourceService.player().ready(),
   );
-  protected readonly spotifyMode = computed(
-    () => this.playbackService.mode() === PlaybackMode.Spotify,
+  /** The recording that plays (and has an error), or null in synth mode. */
+  protected readonly player = computed(() =>
+    this.playbackService.externalMode() ? this.mediaSourceService.player() : null,
   );
 
   public constructor() {
@@ -96,7 +100,7 @@ export default class PracticeComponent {
 
   /**
    * Keyboard shortcuts: Space play/pause, ←/→ seek 5 s, Home to start (or loop start), L loop the
-   * current bar / end the loop, and in Spotify mode B pin the nearest bar, T tap a downbeat,
+   * current bar / end the loop, and with a recording B pin the nearest bar, T tap a downbeat,
    * Z undo the last tap.
    */
   protected onKeydown(event: KeyboardEvent): void {
@@ -104,7 +108,7 @@ export default class PracticeComponent {
       return;
     }
     const canPlay = this.playbackService.canPlay();
-    const hasTrack = this.spotifyMode() && this.spotifyPlayerService.track() !== null;
+    const hasTrack = this.player()?.track() != null;
     switch (event.code) {
       case 'Space':
         // Also stops the page from scrolling and a focused button from being "clicked".
@@ -159,7 +163,7 @@ export default class PracticeComponent {
         this.showDrumKey.set(false);
         break;
       case 'KeyZ':
-        if (this.spotifyMode() && !event.repeat) {
+        if (this.playbackService.externalMode() && !event.repeat) {
           this.syncService.undoTap();
         }
         break;

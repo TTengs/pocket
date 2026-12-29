@@ -3,7 +3,7 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["spotify-web-playback-sdk"]
+    "types": ["spotify-web-playback-sdk", "youtube"]
   },
   "include": [
     "src/**/*.ts"

@@ -14,8 +14,8 @@ const MAX_LATE_MS = 40;
 const CLICK_MS = 60;
 
 /**
- * Plays metronome clicks with Web Audio, scheduled against an external clock (e.g. the Spotify
- * position), so they stay in time with music that isn't played through Web Audio.
+ * Plays metronome clicks with Web Audio, scheduled against an external clock (e.g. the
+ * recording's position), so they stay in time with music that isn't played through Web Audio.
  */
 @Injectable({ providedIn: 'root' })
 export class MetronomeService implements OnDestroy {
@@ -28,13 +28,15 @@ export class MetronomeService implements OnDestroy {
 
   /**
    * Plays the clicks. `clock` returns the current time on the clicks' clock in ms; `volume` the
-   * click volume 0..1. `done` runs after the last click has been handed to Web Audio.
+   * click volume 0..1. `done` runs after the last click has been handed to Web Audio. `rate` is
+   * how fast the clock runs compared to real time (e.g. 0.5 for a recording at half speed).
    */
   public schedule(
     clicks: readonly ScheduledClick[],
     clock: () => number,
     volume: () => number,
     done?: () => void,
+    rate: () => number = () => 1,
   ): void {
     this.cancel();
     const ctx = this.context();
@@ -44,9 +46,11 @@ export class MetronomeService implements OnDestroy {
     const run = () => {
       const now = clock();
       const ctxNow = ctx.currentTime;
-      while (this.pending.length > 0 && this.pending[0].atMs <= now + LOOKAHEAD_MS) {
+      const speed = rate() > 0 ? rate() : 1;
+      while (this.pending.length > 0 && this.pending[0].atMs <= now + LOOKAHEAD_MS * speed) {
         const click = this.pending.shift()!;
-        const delay = click.atMs - now;
+        // Real time until the click.
+        const delay = (click.atMs - now) / speed;
         if (delay >= -MAX_LATE_MS) {
           this.click(ctxNow + Math.max(0, delay) / 1000, click.accent, volume());
         }

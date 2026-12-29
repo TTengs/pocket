@@ -1,7 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { PlaybackMode } from '../../../models/playback-mode.enum';
 import { AlphaTabService } from '../../../services/alphatab.service';
-import { SpotifyPlayerService } from '../../../services/spotify-player.service';
+import { MediaSourceService } from '../../../services/media-source.service';
 import { SyncService } from '../../../services/sync.service';
 import { formatMs } from '../../../utils/format';
 import {
@@ -10,10 +10,15 @@ import {
   LATENCY_MIN_MS,
   MAX_BPM,
   MIN_BPM,
-  mediaToReported,
 } from '../../../utils/timing';
 
 const PREROLL_MS = 2_000;
+
+const PLAYBACK_LABELS: Record<PlaybackMode, string> = {
+  [PlaybackMode.Spotify]: 'Spotify',
+  [PlaybackMode.YouTube]: 'YouTube',
+  [PlaybackMode.Synth]: 'Synth',
+};
 
 /** Controls for the timing model: BPM override, start offset, bar sync points and latency. */
 @Component({
@@ -23,7 +28,7 @@ const PREROLL_MS = 2_000;
 })
 export class SyncPanelComponent {
   protected readonly syncService = inject(SyncService);
-  protected readonly spotifyPlayerService = inject(SpotifyPlayerService);
+  protected readonly mediaSourceService = inject(MediaSourceService);
   protected readonly alphaTabService = inject(AlphaTabService);
 
   protected readonly minBpm = MIN_BPM;
@@ -41,8 +46,8 @@ export class SyncPanelComponent {
   });
   protected readonly format = formatMs;
 
-  protected readonly playbackLabel = computed(() =>
-    this.syncService.playbackType() === PlaybackMode.Synth ? 'Synth' : 'Spotify',
+  protected readonly playbackLabel = computed(
+    () => PLAYBACK_LABELS[this.syncService.playbackType()],
   );
 
   protected readonly tabEnd = computed(() => {
@@ -91,9 +96,9 @@ export class SyncPanelComponent {
   }
 
   protected jumpTo(point: BarSyncPoint): void {
-    void this.spotifyPlayerService.seek(
-      mediaToReported(point.mediaMs - PREROLL_MS, this.syncService.latencyMs()),
-    );
+    void this.mediaSourceService
+      .player()
+      .seek(this.syncService.toReported(point.mediaMs - PREROLL_MS));
   }
 
   protected onBpm(value: string): void {

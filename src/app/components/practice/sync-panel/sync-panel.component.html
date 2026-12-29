@@ -64,7 +64,7 @@
   <button
     type="button"
     class="primary wide"
-    [disabled]="!spotifyPlayerService.track()"
+    [disabled]="!mediaSourceService.player().track()"
     (click)="syncService.setStartOffsetToCurrent()"
     title="Pause on the first beat of bar 1, then press this"
   >
@@ -92,7 +92,7 @@
   <button
     type="button"
     class="primary wide"
-    [disabled]="!spotifyPlayerService.track() || !alphaTabService.timeline()"
+    [disabled]="!mediaSourceService.player().track() || !alphaTabService.timeline()"
     (click)="pin()"
     title="Shortcut: B (pins the bar nearest to the cursor)"
   >
@@ -104,9 +104,9 @@
       class="tap-button"
       [class.flash]="flash()"
       [disabled]="
-        !spotifyPlayerService.track() ||
+        !mediaSourceService.player().track() ||
         !alphaTabService.timeline() ||
-        !spotifyPlayerService.playing()
+        !mediaSourceService.player().playing()
       "
       (pointerdown)="onTapPointer($event)"
       (click)="onTapClick($event)"
@@ -212,8 +212,8 @@
     <dd>{{ alphaTabService.fileName() ?? '–' }}</dd>
     <dt>Playback type</dt>
     <dd>{{ playbackLabel() }}</dd>
-    <dt>Spotify</dt>
-    <dd>{{ spotifyPlayerService.track()?.name ?? '–' }}</dd>
+    <dt>Recording</dt>
+    <dd>{{ mediaSourceService.player().track()?.name ?? '–' }}</dd>
     <dt>Playing at</dt>
     <dd>{{ syncService.effectiveBpm() ?? '–' }} BPM</dd>
     <dt>Tab ends at</dt>

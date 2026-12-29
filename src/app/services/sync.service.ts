@@ -9,7 +9,8 @@ import {
   untracked,
 } from '@angular/core';
 import type * as alphaTab from '@coderline/alphatab';
-import { SpotifyPlayerService } from './spotify-player.service';
+import { MediaPlayer } from '../models/media-player.model';
+import { MediaSourceService } from './media-source.service';
 import { PlaybackMode } from '../models/playback-mode.enum';
 import {
   MediaLoop,
@@ -57,7 +58,7 @@ const END_GUARD_MS = 30;
 const USER_SEEK_WINDOW_MS = 1_500;
 /** Jump back to the loop start this long before the loop end (one update interval of slack). */
 const LOOP_WRAP_LEAD_MS = 20;
-/** Ignore further loop wraps this long after one, until Spotify reports the new position. */
+/** Ignore further loop wraps this long after one, until the player reports the new position. */
 const LOOP_WRAP_COOLDOWN_MS = 500;
 
 const DEFAULT_SONG_SETTINGS: SongSyncSettings = {
@@ -76,17 +77,18 @@ interface TapUndo {
 const MAX_TAP_UNDO = 100;
 
 /**
- * Bridges Spotify playback and the alphaTab cursor.
+ * Bridges the recording (Spotify or YouTube, see MediaSourceService) and the alphaTab cursor.
  *
- * - Implements alphaTab's `IExternalMediaHandler` on top of the Spotify player, so clicking a
- *   beat seeks Spotify and alphaTab never plays audio itself.
- * - Pushes the (interpolated, latency corrected) Spotify position into alphaTab every 50 ms.
+ * - Implements alphaTab's `IExternalMediaHandler` on top of the active player, so clicking a
+ *   beat seeks the recording and alphaTab never plays audio itself.
+ * - Pushes the (interpolated, latency corrected) position into alphaTab every 50 ms, and keeps
+ *   alphaTab's playback speed equal to the recording's speed.
  * - Owns the sync settings (BPM override, start offset, latency) and turns them into alphaTab
  *   sync points through the pure timing module.
  */
 @Injectable({ providedIn: 'root' })
 export class SyncService {
-  private readonly spotifyPlayerService = inject(SpotifyPlayerService);
+  private readonly mediaSourceService = inject(MediaSourceService);
   private readonly alphaTabService = inject(AlphaTabService);
   private readonly ngZone = inject(NgZone);
 
@@ -109,9 +111,9 @@ export class SyncService {
   });
   /** The played bar nearest to the cursor; updated by the position loop. */
   public readonly cursorBar = signal<BarTime | null>(null);
-  /** Whether Spotify drives the cursor; off while alphaTab's own synth plays (slow practice). */
+  /** Whether the recording drives the cursor; off while alphaTab's own synth plays. */
   public readonly enabled = signal(true);
-  /** Loop in media time; Spotify jumps back to its start when it reaches the end. */
+  /** Loop in media time; the recording jumps back to its start when it reaches the end. */
   public readonly loop = signal<MediaLoop | null>(null);
 
   public readonly fileBpm = computed(() => this.alphaTabService.timeline()?.fileBpm ?? null);
@@ -166,6 +168,7 @@ export class SyncService {
   private tapState: TapState | null = null;
   private offBeatMouseDown: (() => void) | null = null;
   private tapUndo: TapUndo[] = [];
+  private settingsLoad: { key: string | null; done: Promise<void> } | null = null;
 
   private readonly handler: alphaTab.synth.IExternalMediaHandler;
 
@@ -179,13 +182,13 @@ export class SyncService {
       playbackRate: 1,
       masterVolume: 1,
       seekTo: (mediaMs: number) => sync.onAlphaTabSeek(mediaMs),
-      // Spotify is controlled by the app (see PlaybackService); alphaTab only follows it. alphaTab
+      // The recording is controlled by the app (see PlaybackService); alphaTab only follows it. alphaTab
       // calls these itself when it is told to play/pause or reaches the end of the tab.
       play: () => undefined,
       pause: () => undefined,
     };
 
-    // Load per-tab settings whenever the tab or playback type changes.
+    // Load the tab's settings for the playback mode whenever the tab or the mode changes.
     effect(() => {
       const file = this.alphaTabService.fileName();
       const playbackType = this.playbackType();
@@ -200,9 +203,27 @@ export class SyncService {
       }
     });
 
-    // Keep alphaTab's play state (cursor animation) in line with Spotify.
+    // alphaTab animates the cursor at its playback speed; match the recording's speed. Its media
+    // time mapping divides by the same speed, so positions stay in media time.
     effect(() => {
-      const playing = this.spotifyPlayerService.playing();
+      const rate = this.player().rate();
+      const ready = this.alphaTabService.timeline() !== null;
+      const enabled = this.enabled();
+      untracked(() => {
+        const api = this.alphaTabService.instance;
+        if (!api || !ready || !enabled || api.playbackSpeed === rate) {
+          return;
+        }
+        // Changing the speed re-seeks alphaTab internally; that must not move the recording.
+        this.userSeekUntil = 0;
+        api.playbackSpeed = rate;
+        this.pushPosition(true);
+      });
+    });
+
+    // Keep alphaTab's play state (cursor animation) in line with the recording.
+    effect(() => {
+      const playing = this.player().playing();
       const ready = this.alphaTabService.timeline() !== null;
       const enabled = this.enabled();
       untracked(() => {
@@ -222,7 +243,7 @@ export class SyncService {
     inject(DestroyRef).onDestroy(() => this.stop());
   }
 
-  /** Connects the alphaTab player to Spotify and starts the update loop. Call after AlphaTabService.init. */
+  /** Connects the alphaTab player to the recording and starts the update loop. Call after AlphaTabService.init. */
   public start(): void {
     const output = this.alphaTabService.externalOutput;
     if (!output) {
@@ -257,9 +278,9 @@ export class SyncService {
     this.saved.set(false);
   }
 
-  /** Sets bar 1 to the current (latency corrected) Spotify position. */
+  /** Sets bar 1 to the current (latency corrected) position of the recording. */
   public setStartOffsetToCurrent(): void {
-    this.setStartOffset(reportedToMedia(this.spotifyPlayerService.positionNow(), this.latencyMs()));
+    this.setStartOffset(this.mediaPosition());
   }
 
   public setLatency(ms: number): void {
@@ -267,11 +288,10 @@ export class SyncService {
     this.saved.set(false);
   }
 
-  public setPlaybackType(playbackType: PlaybackMode): void {
-    if (playbackType === this.playbackType()) {
-      return;
-    }
+  /** Switches to the settings of another playback mode; resolves once they are loaded. */
+  public setPlaybackType(playbackType: PlaybackMode): Promise<void> {
     this.playbackType.set(playbackType);
+    return this.loadTabSettings(this.alphaTabService.fileName(), playbackType);
   }
 
   public async saveTabSettings(): Promise<boolean> {
@@ -330,7 +350,7 @@ export class SyncService {
   public addSyncPointAtCurrent(barNumber: number | null = null): BarTime | null {
     const timeline = this.alphaTabService.timeline();
     const anchors = this.anchors();
-    if (!timeline || anchors.length === 0 || !this.spotifyPlayerService.track()) {
+    if (!timeline || anchors.length === 0 || !this.player().track()) {
       return null;
     }
     const mediaMs = Math.round(this.mediaPosition());
@@ -355,17 +375,10 @@ export class SyncService {
   public tap(at = performance.now(), barNumber: number | null = null): BarTime | null {
     const timeline = this.alphaTabService.timeline();
     const anchors = this.anchors();
-    if (
-      !timeline ||
-      anchors.length === 0 ||
-      !this.spotifyPlayerService.track() ||
-      !this.spotifyPlayerService.playing()
-    ) {
+    if (!timeline || anchors.length === 0 || !this.player().track() || !this.player().playing()) {
       return null;
     }
-    const mediaMs = Math.round(
-      reportedToMedia(this.spotifyPlayerService.positionNow(at), this.latencyMs()),
-    );
+    const mediaMs = Math.round(this.mediaPosition(at));
     let startPosition: number | null = null;
     if (barNumber !== null && Number.isInteger(barNumber) && barNumber >= 1) {
       const bar = findBar(timeline, barNumber - 1, mediaToScore(anchors, mediaMs));
@@ -460,26 +473,49 @@ export class SyncService {
     this.saved.set(false);
   }
 
-  /** Current media position (what the cursor shows) in ms. */
-  public mediaPosition(): number {
-    return reportedToMedia(this.spotifyPlayerService.positionNow(), this.latencyMs());
+  /** Media position (what the cursor shows) in ms, at `performance.now()` time `at`. */
+  public mediaPosition(at = performance.now()): number {
+    const player = this.player();
+    return reportedToMedia(player.positionNow(at), this.latencyMs(), player.rate());
   }
 
-  private async loadTabSettings(file: string | null, playbackType: PlaybackMode): Promise<void> {
-    let settings: TabTimingSettings = {
-      ...DEFAULT_SONG_SETTINGS,
-      latencyMs: 0,
-    };
-    if (file) {
-      const timingFile = await this.readTabTimingFile(file);
-      settings = timingFile[playbackType] ?? settings;
+  private player(): MediaPlayer {
+    return this.mediaSourceService.player();
+  }
+
+  /** The player position (no latency correction) that shows media time `mediaMs`. */
+  public toReported(mediaMs: number): number {
+    return mediaToReported(mediaMs, this.latencyMs(), this.player().rate());
+  }
+
+  /** Loads the settings of a tab and playback mode, unless they are already loaded or loading. */
+  private loadTabSettings(file: string | null, playbackType: PlaybackMode): Promise<void> {
+    const key = file ? `${file}.${playbackType}` : null;
+    if (this.settingsLoad?.key === key) {
+      return this.settingsLoad.done;
     }
-    this.bpmOverride.set(isValidBpm(settings.bpmOverride) ? settings.bpmOverride : null);
-    this.startOffsetMs.set(Number(settings.startOffsetMs) || 0);
-    this.syncPoints.set(sanitizeSyncPoints(settings.syncPoints));
-    this.latencyMs.set(clampLatency(Number(settings.latencyMs) || 0));
-    this.saved.set(false);
-    this.resetTaps();
+    const done = this.readTabSettings(file, playbackType).then((settings) => {
+      // A newer load replaced this one while the file was read.
+      if (this.settingsLoad?.key !== key) {
+        return;
+      }
+      this.bpmOverride.set(isValidBpm(settings.bpmOverride) ? settings.bpmOverride : null);
+      this.startOffsetMs.set(Number(settings.startOffsetMs) || 0);
+      this.syncPoints.set(sanitizeSyncPoints(settings.syncPoints));
+      this.latencyMs.set(clampLatency(Number(settings.latencyMs) || 0));
+      this.saved.set(false);
+      this.resetTaps();
+    });
+    this.settingsLoad = { key, done };
+    return done;
+  }
+
+  private async readTabSettings(
+    file: string | null,
+    playbackType: PlaybackMode,
+  ): Promise<TabTimingSettings> {
+    const settings = file ? (await this.readTabTimingFile(file))[playbackType] : undefined;
+    return settings ?? { ...DEFAULT_SONG_SETTINGS, latencyMs: 0 };
   }
 
   private async readTabTimingFile(file: string): Promise<TabTimingFile> {
@@ -508,7 +544,7 @@ export class SyncService {
   }
 
   private applyAnchors(anchors: Anchor[]): void {
-    // updateSyncPoints() re-seeks alphaTab internally; that must not move Spotify.
+    // updateSyncPoints() re-seeks alphaTab internally; that must not move the recording.
     this.userSeekUntil = 0;
     this.alphaTabService.applySyncPoints(toFlatSyncPoints(anchors));
     this.pushPosition(true);
@@ -517,8 +553,9 @@ export class SyncService {
   private backingTrackDuration(): number {
     const anchors = this.anchors();
     const tabEnd = anchors.length > 0 ? anchors[anchors.length - 1].mediaMs + 1 : 0;
-    const spotify = this.spotifyPlayerService.durationMs() - this.latencyMs();
-    return Math.max(tabEnd, spotify, 1);
+    const player = this.player();
+    const recording = player.durationMs() - this.latencyMs() * player.rate();
+    return Math.max(tabEnd, recording, 1);
   }
 
   private onAlphaTabSeek(mediaMs: number): void {
@@ -528,11 +565,10 @@ export class SyncService {
       return;
     }
     this.userSeekUntil = 0;
-    if (!this.spotifyPlayerService.track()) {
+    if (!this.player().track()) {
       return;
     }
-    const target = mediaToReported(mediaMs, this.latencyMs());
-    void this.spotifyPlayerService.seek(target);
+    void this.player().seek(this.toReported(mediaMs));
     this.lastPushed = Number.NaN;
   }
 
@@ -544,7 +580,7 @@ export class SyncService {
     }
   }
 
-  /** Sends the cursor to its current place right away, e.g. after switching back to Spotify. */
+  /** Sends the cursor to its current place right away, e.g. after switching back to a recording. */
   public refresh(): void {
     this.pushPosition(true);
   }
@@ -553,23 +589,18 @@ export class SyncService {
     const output = this.alphaTabService.externalOutput;
     const anchors = this.anchors();
     const timeline = this.alphaTabService.timeline();
-    if (
-      !this.enabled() ||
-      !output ||
-      !timeline ||
-      anchors.length === 0 ||
-      !this.spotifyPlayerService.track()
-    ) {
+    if (!this.enabled() || !output || !timeline || anchors.length === 0 || !this.player().track()) {
       return;
     }
     const loop = this.loop();
-    if (loop && this.spotifyPlayerService.playing() && performance.now() > this.loopWrapUntil) {
+    const playing = this.player().playing();
+    if (loop && playing && performance.now() > this.loopWrapUntil) {
       if (this.mediaPosition() >= loop.endMs - LOOP_WRAP_LEAD_MS) {
         this.loopWrapUntil = performance.now() + LOOP_WRAP_COOLDOWN_MS;
-        void this.spotifyPlayerService.seek(mediaToReported(loop.startMs, this.latencyMs()));
+        void this.player().seek(this.toReported(loop.startMs));
       }
     }
-    if (!force && !this.spotifyPlayerService.playing() && !Number.isNaN(this.lastPushed)) {
+    if (!force && !playing && !Number.isNaN(this.lastPushed)) {
       // While paused only push when the position changed (e.g. after a seek).
       if (Math.abs(this.mediaPosition() - this.lastPushed) < 1) {
         return;

@@ -45,7 +45,9 @@
   </div>
 
   <div class="group grow">
-    @if (!spotifyAuthService.isLoggedIn()) {
+    @if (playbackService.mode() === PlaybackMode.YouTube) {
+      <!-- The video is picked in the YouTube panel. -->
+    } @else if (!spotifyAuthService.isLoggedIn()) {
       <button type="button" class="primary" (click)="spotifyAuthService.login()">
         Log in with Spotify
       </button>
@@ -104,9 +106,13 @@
         +5s
       </button>
       <span class="time">{{ position() }} / {{ duration() }}</span>
-      @if (!spotifyMode()) {
+      @if (playbackService.mode() === PlaybackMode.Synth) {
         <span class="badge" title="alphaTab's synthesizer plays the tab">
           Synth {{ playbackService.speed() * 100 | number: '1.0-0' }}%
+        </span>
+      } @else if (playbackService.mode() === PlaybackMode.YouTube) {
+        <span class="badge" title="YouTube playback speed">
+          YouTube {{ mediaSourceService.player().rate() * 100 | number: '1.0-0' }}%
         </span>
       }
       @if (playbackService.loopBars(); as bars) {
@@ -115,7 +121,7 @@
         </span>
       }
       <label class="volume" title="Volume">
-        <span aria-hidden="true">{{ spotifyPlayerService.volume() === 0 ? '🔇' : '🔊' }}</span>
+        <span aria-hidden="true">{{ volumePercent() === 0 ? '🔇' : '🔊' }}</span>
         <input
           type="range"
           min="0"
@@ -134,7 +140,7 @@
   }
 </header>
 
-@if (spotifyPlayerService.track(); as t) {
+@if (player()?.track(); as t) {
   <div class="nowplaying">
     @if (t.imageUrl) {
       <img [src]="t.imageUrl" alt="" width="24" height="24" />
@@ -148,7 +154,7 @@
   </div>
 }
 
-@if (spotifyPlayerService.error() || alphaTabService.error(); as err) {
+@if (player()?.error() || alphaTabService.error(); as err) {
   <div class="error" role="alert">{{ err }}</div>
 }
 
@@ -159,6 +165,9 @@
   }
   <aside class="panel">
     <app-practice-panel />
+    @if (playbackService.mode() === PlaybackMode.YouTube) {
+      <app-youtube-panel />
+    }
     <app-sync-panel />
   </aside>
 </main>

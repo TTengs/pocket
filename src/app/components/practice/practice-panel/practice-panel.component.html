@@ -7,7 +7,7 @@
         role="radio"
         [attr.aria-checked]="playbackService.mode() === m.value"
         [class.active]="playbackService.mode() === m.value"
-        [disabled]="!alphaTabService.timeline()"
+        [disabled]="m.value === PlaybackMode.Synth && !alphaTabService.timeline()"
         [title]="m.title"
         (click)="setMode(m.value)"
       >
@@ -15,10 +15,10 @@
       </button>
     }
   </div>
-  @if (playbackService.mode() === PlaybackMode.Synth) {
+  @if (playbackService.mode() !== PlaybackMode.Spotify) {
     <label class="row">
       <span>Speed</span>
-      <output>{{ speedPercent() }}% · {{ playbackService.synthBpm() ?? '–' }} BPM</output>
+      <output>{{ speedPercent() }}% · {{ speedBpm() ?? '–' }} BPM</output>
     </label>
     <input
       type="range"
@@ -41,6 +41,11 @@
         </button>
       }
     </div>
+    @if (youTubeRatePercent(); as rate) {
+      <p class="hint">YouTube plays this video at {{ rate }}%.</p>
+    }
+  }
+  @if (playbackService.mode() === PlaybackMode.Synth) {
     <label class="check">
       <input
         type="checkbox"
@@ -60,9 +65,9 @@
     @if (!alphaTabService.playerReady()) {
       <p class="hint">Loading sounds…</p>
     }
-  } @else {
+  } @else if (playbackService.mode() === PlaybackMode.Spotify) {
     <p class="hint">
-      Spotify can't change speed: switch to the synth to practise slower with the tab's own sounds.
+      Spotify can't change speed: switch to YouTube or the synth to practise slower.
     </p>
   }
   <label class="check">

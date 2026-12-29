@@ -4,18 +4,12 @@ import { SpotifyTrack } from '../models/spotify-track.model';
 import { SpotifyApiService } from './spotify-api.service';
 import { SpotifyAuthService } from './spotify-auth.service';
 import { PlayerStatus } from '../models/player-status.enum';
+import { MediaPlayer } from '../models/media-player.model';
+import { clampVolume, readVolume, storeVolume } from '../utils/volume';
 
 const SDK_URL = 'https://sdk.scdn.co/spotify-player.js';
 /** How often to ask the SDK for the authoritative position while playing. */
 const POLL_INTERVAL_MS = 1_000;
-const VOLUME_KEY = 'pocket.volume';
-const DEFAULT_VOLUME = 0.8;
-
-function readVolume(): number {
-  const raw = localStorage.getItem(VOLUME_KEY);
-  const v = raw === null ? Number.NaN : Number(raw);
-  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : DEFAULT_VOLUME;
-}
 
 let sdkPromise: Promise<void> | null = null;
 
@@ -55,7 +49,7 @@ function fromSdkTrack(t: Spotify.Track): SpotifyTrack {
  * and exposes its state as signals, including an interpolated playback position.
  */
 @Injectable({ providedIn: 'root' })
-export class SpotifyPlayerService implements OnDestroy {
+export class SpotifyPlayerService implements MediaPlayer, OnDestroy {
   private readonly spotifyAuthService = inject(SpotifyAuthService);
   private readonly spotifyApiService = inject(SpotifyApiService);
 
@@ -70,6 +64,9 @@ export class SpotifyPlayerService implements OnDestroy {
   public readonly durationMs = signal(0);
   /** Player volume 0..1, persisted globally. */
   public readonly volume = signal(readVolume());
+  /** Spotify always plays at normal speed. */
+  public readonly rate = signal(1).asReadonly();
+  public readonly ready = computed(() => this.deviceId() !== null);
   /** Last position reported by the SDK and the `performance.now()` time it was observed. */
   private readonly lastPosition = signal({ positionMs: 0, at: 0 });
   public readonly playing = computed(() => !this.paused() && this.track() !== null);
@@ -175,9 +172,9 @@ export class SpotifyPlayerService implements OnDestroy {
   }
 
   public async setVolume(volume: number): Promise<void> {
-    const v = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : DEFAULT_VOLUME;
+    const v = clampVolume(volume);
     this.volume.set(v);
-    localStorage.setItem(VOLUME_KEY, String(v));
+    storeVolume(v);
     await this.player?.setVolume(v);
   }
 

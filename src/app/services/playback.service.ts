@@ -8,7 +8,10 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { SpotifyPlayerService } from './spotify-player.service';
+import { MediaPlayer } from '../models/media-player.model';
+import { RecordingSource } from '../models/recording-source.enum';
+import { MediaSourceService } from './media-source.service';
+import { YouTubePlayerService } from './youtube-player.service';
 import { SyncService } from './sync.service';
 import {
   LoopRange,
@@ -18,7 +21,6 @@ import {
   loopFromTicks,
   loopMediaRange,
   loopTicks,
-  mediaToReported,
   mediaToScore,
   normalizeLoop,
   findBar,
@@ -32,7 +34,7 @@ import { TabPlayerMode } from '../models/tab-player-mode.enum';
 
 export const MIN_SPEED = 0.25;
 export const MAX_SPEED = 1.5;
-/** Gap between seeking Spotify back and the first count-in click, so playback has started. */
+/** Gap between seeking the recording back and the first count-in click, so playback has started. */
 const COUNT_IN_LEAD_MS = 500;
 /** How much playback before bar 1 "to start" leaves without a loop. */
 const PREROLL_MS = 2_000;
@@ -55,23 +57,31 @@ const DEFAULT_SETTINGS: PracticeSettings = {
 };
 
 /**
- * One transport for both ways of playing a song:
- * - `spotify`: the real recording on Spotify, the cursor follows it (SyncService).
- * - `synth`: alphaTab's own synthesizer plays the tab, which can be slowed down. Spotify can't
- *   change speed, so slow practice uses the synth.
+ * One transport for all ways of playing a song:
+ * - `spotify` / `youtube`: the real recording (see MediaSourceService); the cursor follows it
+ *   (SyncService). YouTube can play slower or faster, Spotify can't.
+ * - `synth`: alphaTab's own synthesizer plays the tab, at any speed.
  *
- * Also owns the practice features that work in both: looping bars and a one-bar count-in.
+ * Also owns the practice features that work in all modes: looping bars and a one-bar count-in.
  */
 @Injectable({ providedIn: 'root' })
 export class PlaybackService {
-  private readonly spotifyPlayerService = inject(SpotifyPlayerService);
+  private readonly mediaSourceService = inject(MediaSourceService);
+  private readonly youTubePlayerService = inject(YouTubePlayerService);
   private readonly alphaTabService = inject(AlphaTabService);
   private readonly syncService = inject(SyncService);
   private readonly metronomeService = inject(MetronomeService);
   private readonly ngZone = inject(NgZone);
 
-  public readonly mode = signal<PlaybackMode>(PlaybackMode.Spotify);
-  /** Synth playback speed, 1 = the tempo in the file. */
+  /** Starts with the last used recording source; the synth is never restored. */
+  public readonly mode = signal<PlaybackMode>(
+    this.mediaSourceService.source() === RecordingSource.YouTube
+      ? PlaybackMode.YouTube
+      : PlaybackMode.Spotify,
+  );
+  /** A recording (not the synth) plays and the cursor follows it. */
+  public readonly externalMode = computed(() => this.mode() !== PlaybackMode.Synth);
+  /** Synth and YouTube playback speed, 1 = original tempo. */
   public readonly speed = signal(DEFAULT_SETTINGS.speed);
   public readonly countIn = signal(DEFAULT_SETTINGS.countIn);
   /** Synth only: alphaTab's metronome during playback. */
@@ -80,18 +90,18 @@ export class PlaybackService {
   public readonly muteDrums = signal(DEFAULT_SETTINGS.muteDrums);
   /** Looped bars (positions in the timeline), or null. */
   public readonly loop = signal<LoopRange | null>(null);
-  /** Spotify mode: a count-in is clicking before playback reaches the bar. */
+  /** Recording modes: a count-in is clicking before playback reaches the bar. */
   public readonly countingIn = signal(false);
 
   public readonly playing = computed(() =>
     this.mode() === PlaybackMode.Synth
       ? this.alphaTabService.playerPlaying()
-      : this.spotifyPlayerService.playing() || this.countingIn(),
+      : this.player().playing() || this.countingIn(),
   );
   public readonly canPlay = computed(() =>
     this.mode() === PlaybackMode.Synth
       ? this.alphaTabService.playerReady() && this.alphaTabService.timeline() !== null
-      : this.spotifyPlayerService.track() !== null,
+      : this.player().ready() && this.player().track() !== null,
   );
   /** Tempo the synth plays at. */
   public readonly synthBpm = computed(() => {
@@ -115,6 +125,7 @@ export class PlaybackService {
 
   public constructor() {
     this.loadSettings();
+    void this.syncService.setPlaybackType(this.mode());
     effect(() => {
       const settings: PracticeSettings = {
         speed: this.speed(),
@@ -138,11 +149,11 @@ export class PlaybackService {
       const ready = this.alphaTabService.playerReady();
       const mode = this.mode();
       untracked(() =>
-        this.applyRange(loop, timeline !== null && (ready || mode === PlaybackMode.Spotify)),
+        this.applyRange(loop, timeline !== null && (ready || mode !== PlaybackMode.Synth)),
       );
     });
 
-    // Spotify loops are handled by SyncService in media time.
+    // Recording loops are handled by SyncService in media time.
     effect(() => {
       const loop = this.loop();
       const timeline = this.alphaTabService.timeline();
@@ -169,7 +180,7 @@ export class PlaybackService {
       const countIn = this.countIn();
       const metronome = this.metronome();
       const muteDrums = this.muteDrums();
-      const volume = this.spotifyPlayerService.volume();
+      const volume = this.player().volume();
       untracked(() => {
         const api = this.alphaTabService.instance;
         if (!synth || !api) {
@@ -180,6 +191,17 @@ export class PlaybackService {
         api.metronomeVolume = metronome ? 1 : 0;
         api.masterVolume = volume;
         this.muteDrumTrack(muteDrums);
+      });
+    });
+
+    // YouTube plays at the practice speed.
+    effect(() => {
+      const youTube = this.mode() === PlaybackMode.YouTube;
+      const speed = this.speed();
+      untracked(() => {
+        if (youTube) {
+          this.youTubePlayerService.setRate(speed);
+        }
       });
     });
 
@@ -213,14 +235,14 @@ export class PlaybackService {
     if (this.mode() === PlaybackMode.Synth) {
       return this.alphaTabService.instance?.timePosition ?? 0;
     }
-    return this.spotifyPlayerService.positionNow();
+    return this.player().positionNow();
   }
 
   public durationMs(): number {
     if (this.mode() === PlaybackMode.Synth) {
       return this.alphaTabService.instance?.endTime ?? 0;
     }
-    return this.spotifyPlayerService.durationMs();
+    return this.player().durationMs();
   }
 
   public togglePlay(): void {
@@ -243,7 +265,7 @@ export class PlaybackService {
     const anchors = this.syncService.anchors();
     const loop = this.loop();
     if (!timeline || anchors.length === 0) {
-      void this.spotifyPlayerService.resume();
+      void this.player().resume();
       return;
     }
     let target = barPositionAtScore(
@@ -255,12 +277,12 @@ export class PlaybackService {
       target = loop.from;
     }
     if (this.countIn()) {
-      this.countInSpotify(target);
+      this.countInRecording(target);
     } else if (outsideLoop) {
       this.seekToBar(target);
-      void this.spotifyPlayerService.resume();
+      void this.player().resume();
     } else {
-      void this.spotifyPlayerService.resume();
+      void this.player().resume();
     }
   }
 
@@ -270,7 +292,7 @@ export class PlaybackService {
       return;
     }
     this.stopCountIn();
-    void this.spotifyPlayerService.pause();
+    void this.player().pause();
   }
 
   public seekBy(deltaMs: number): void {
@@ -282,7 +304,8 @@ export class PlaybackService {
       return;
     }
     this.stopCountIn();
-    void this.spotifyPlayerService.seek(this.spotifyPlayerService.positionNow() + deltaMs);
+    // deltaMs is real time; the recording may play at another speed.
+    void this.player().seek(this.player().positionNow() + deltaMs * this.player().rate());
   }
 
   /** To the loop start, or just before bar 1. */
@@ -301,13 +324,13 @@ export class PlaybackService {
       this.seekToBar(loop.from);
       return;
     }
-    void this.spotifyPlayerService.seek(
-      mediaToReported(this.syncService.startOffsetMs() - PREROLL_MS, this.syncService.latencyMs()),
+    void this.player().seek(
+      this.syncService.toReported(this.syncService.startOffsetMs() - PREROLL_MS),
     );
   }
 
   public setVolume(volume: number): void {
-    void this.spotifyPlayerService.setVolume(volume);
+    this.mediaSourceService.setVolume(volume);
   }
 
   public setSpeed(speed: number): void {
@@ -318,42 +341,58 @@ export class PlaybackService {
 
   public setMode(mode: PlaybackMode): void {
     const api = this.alphaTabService.instance;
-    if (mode === this.mode() || !api || !this.alphaTabService.timeline()) {
+    const hasTab = api !== null && this.alphaTabService.timeline() !== null;
+    if (mode === this.mode()) {
       return;
     }
-    const tick = api.tickPosition;
     if (mode === PlaybackMode.Synth) {
+      if (!api || !hasTab) {
+        return;
+      }
       this.stopCountIn();
-      void this.spotifyPlayerService.pause();
-      this.syncService.setPlaybackType(PlaybackMode.Synth);
+      void this.player().pause();
+      void this.syncService.setPlaybackType(PlaybackMode.Synth);
       this.syncService.enabled.set(false);
       api.pause();
-      this.pendingTick = tick;
+      this.pendingTick = api.tickPosition;
       this.mode.set(PlaybackMode.Synth);
       this.alphaTabService.setPlayerMode(TabPlayerMode.Synth);
       return;
     }
-    api.pause();
-    api.playbackSpeed = 1;
-    api.countInVolume = 0;
-    api.metronomeVolume = 0;
-    api.isLooping = false;
-    this.muteDrumTrack(false);
-    this.pendingTick = null;
-    this.syncService.setPlaybackType(PlaybackMode.Spotify);
-    this.mode.set(PlaybackMode.Spotify);
-    this.alphaTabService.setPlayerMode(TabPlayerMode.External);
-    this.syncService.enabled.set(true);
-    this.syncService.start();
-    this.syncService.reapply();
-    this.applyRange(this.loop(), true);
-    const timeline = this.alphaTabService.timeline();
-    const anchors = this.syncService.anchors();
-    if (this.spotifyPlayerService.track() && timeline && anchors.length > 0) {
-      const media = scoreToMedia(anchors, tickToScoreMs(timeline, tick));
-      void this.spotifyPlayerService.seek(mediaToReported(media, this.syncService.latencyMs()));
+    const fromSynth = this.mode() === PlaybackMode.Synth;
+    const tick = hasTab && api ? api.tickPosition : null;
+    this.stopCountIn();
+    void this.player().pause();
+    api?.pause();
+    this.mediaSourceService.source.set(
+      mode === PlaybackMode.YouTube ? RecordingSource.YouTube : RecordingSource.Spotify,
+    );
+    this.mode.set(mode);
+    if (fromSynth && api) {
+      api.countInVolume = 0;
+      api.metronomeVolume = 0;
+      api.isLooping = false;
+      this.muteDrumTrack(false);
+      this.pendingTick = null;
+      this.alphaTabService.setPlayerMode(TabPlayerMode.External);
+      this.syncService.enabled.set(true);
+      this.syncService.start();
     }
-    this.syncService.refresh();
+    // Each playback mode has its own sync settings; load them before mapping the cursor to it.
+    void this.syncService.setPlaybackType(mode).then(() => {
+      if (this.mode() !== mode) {
+        return;
+      }
+      this.syncService.reapply();
+      this.applyRange(this.loop(), true);
+      const timeline = this.alphaTabService.timeline();
+      const anchors = this.syncService.anchors();
+      if (tick !== null && this.player().track() && timeline && anchors.length > 0) {
+        const media = scoreToMedia(anchors, tickToScoreMs(timeline, tick));
+        void this.player().seek(this.syncService.toReported(media));
+      }
+      this.syncService.refresh();
+    });
   }
 
   /** Loops bars by their 1-based numbers; repeated bars use the occurrence nearest the cursor. */
@@ -393,42 +432,44 @@ export class PlaybackService {
     return timeline && api ? barPositionAtTick(timeline, api.tickPosition) : -1;
   }
 
-  private countInSpotify(position: number): void {
+  private countInRecording(position: number): void {
+    const player = this.player();
     const timeline = this.alphaTabService.timeline();
     const anchors = this.syncService.anchors();
     const clicks = timeline ? countInClicks(timeline, anchors, position) : [];
     if (clicks.length === 0) {
-      void this.spotifyPlayerService.resume();
+      void player.resume();
       return;
     }
     this.stopCountIn();
-    // Clicks go through the same audio output as Spotify, so they are scheduled on Spotify's
-    // own (reported) clock: no latency correction.
-    const preroll = Math.round(clicks[0].mediaMs - COUNT_IN_LEAD_MS);
+    // Clicks go through the same audio output as the recording, so they are scheduled on the
+    // player's own (reported) clock: no latency correction. The clock runs at the player's speed.
+    const rate = player.rate();
+    const preroll = Math.round(clicks[0].mediaMs - COUNT_IN_LEAD_MS * rate);
     const startAt = performance.now();
-    const virtual = () => preroll + (performance.now() - startAt);
+    const virtual = () => preroll + (performance.now() - startAt) * rate;
     let started = false;
     let clicksDone = false;
     const start = () => {
       started = true;
       this.countInTimer = null;
-      void this.spotifyPlayerService.resume();
+      void player.resume();
       if (clicksDone) {
         this.countingIn.set(false);
       }
     };
     this.countingIn.set(true);
-    void this.spotifyPlayerService.seek(Math.max(0, preroll));
+    void player.seek(Math.max(0, preroll));
     if (preroll >= 0) {
       start();
     } else {
       // The count-in starts before the recording does: click on a stopwatch until it reaches 0.
-      this.countInTimer = setTimeout(() => this.ngZone.run(start), -preroll);
+      this.countInTimer = setTimeout(() => this.ngZone.run(start), -preroll / rate);
     }
     this.metronomeService.schedule(
       clicks.map((c) => ({ atMs: c.mediaMs, accent: c.accent })),
-      () => (started ? this.spotifyPlayerService.positionNow() : virtual()),
-      () => this.spotifyPlayerService.volume(),
+      () => (started ? player.positionNow() : virtual()),
+      () => player.volume(),
       () =>
         this.ngZone.run(() => {
           clicksDone = true;
@@ -436,6 +477,7 @@ export class PlaybackService {
             this.countingIn.set(false);
           }
         }),
+      () => player.rate(),
     );
   }
 
@@ -454,8 +496,12 @@ export class PlaybackService {
     const bar = this.alphaTabService.timeline()?.bars[position];
     if (bar) {
       const media = scoreToMedia(this.syncService.anchors(), bar.startMs);
-      void this.spotifyPlayerService.seek(mediaToReported(media, this.syncService.latencyMs()));
+      void this.player().seek(this.syncService.toReported(media));
     }
+  }
+
+  private player(): MediaPlayer {
+    return this.mediaSourceService.player();
   }
 
   private applyRange(loop: LoopRange | null, ready: boolean): void {
