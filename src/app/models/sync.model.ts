@@ -31,6 +31,8 @@ export interface TapFeedback {
 /** Sync settings of one tab for one playback mode, as saved in the tab's companion JSON file. */
 export interface TabTimingSettings extends SongSyncSettings {
   latencyMs: number;
+  /** YouTube only: the video the timing belongs to, loaded with the tab. */
+  videoId?: string;
 }
 
 /** Contents of a tab's companion JSON file (`<tab file>.json`), keyed by playback mode. */

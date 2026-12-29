@@ -80,8 +80,10 @@ npm run build    # production build into dist/pocket
    login or API key is needed. The video plays in a small embed in the side panel, and the speed
    slider (25–150 %) changes its playback rate, so you can practise slower along with the real
    recording; the cursor follows at the same rate. Sync, bar pins, tap along, loops and count-in
-   all work as with Spotify. Each tab file remembers its video. Some videos (often official label
-   uploads) don't allow embedding; Pocket shows an error, so pick another upload of the song.
+   all work as with Spotify. Once you've found a video that works, press _Save video for this tab_
+   to store it in the tab's timing file, so it loads with the tab (in any browser). The browser
+   also remembers the last video per tab, which takes precedence. Some videos (often official
+   label uploads) don't allow embedding; Pocket shows an error, so pick another upload of the song.
 7. **Practise** with the _Playback_ and _Loop_ sections at the top of the right-hand panel:
    - **Loop**: drag across bars in the tab, type a _From/To bar_ range and press _Set_, or press
      **L** to loop the bar under the cursor. Loops always cover whole bars. Spotify jumps back to
@@ -99,7 +101,8 @@ npm run build    # production build into dist/pocket
    often it occurs. Below that it explains the markings the track uses (ghost notes in brackets,
    accents, chokes, rolls, flams) and which drums they're on. **Esc** closes it.
 
-Keyboard shortcuts (ignored while typing in a text or number field):
+Keyboard shortcuts (ignored while typing in a text or number field). Space always plays/pauses,
+even with a button, dropdown, checkbox or the YouTube video focused; only text fields type it:
 
 | Key   | Action                                      |
 | ----- | ------------------------------------------- |
@@ -114,8 +117,8 @@ Keyboard shortcuts (ignored while typing in a text or number field):
 
 Timing settings (BPM override, start offset, bar sync points and latency) are kept per tab file and
 playback type (Spotify, YouTube or synth) in a companion JSON file next to the tab, e.g.
-`public/samples/Radiohead - Karma Police.json`. Press _Save timing for …_ in the sync panel to
-write it: the first time, choose the `public/samples` folder (browsers without the File System
+`public/samples/Radiohead - Karma Police.json`. The YouTube entry also holds the video
+(`videoId`). Press _Save timing for …_ in the sync panel to write it: the first time, choose the `public/samples` folder (browsers without the File System
 Access API download the file instead, for you to place there). Volume, the chosen source and the
 practice settings (speed, count-in, metronome, mute drums) are saved globally in `localStorage`. B, T and Z only work with a recording (Spotify or
 YouTube), not in synth mode.

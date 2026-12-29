@@ -23,8 +23,11 @@ import {
   downloadTimingFile,
   getSavedTimingDirectory,
   saveTimingDirectory,
+  writeTimingFile,
 } from '../utils/timing-folder';
+import { parseYouTubeId, youTubeVideoKey } from '../utils/youtube';
 import { AlphaTabService } from './alphatab.service';
+import { YouTubePlayerService } from './youtube-player.service';
 import {
   Anchor,
   BarSyncPoint,
@@ -90,7 +93,11 @@ const MAX_TAP_UNDO = 100;
 export class SyncService {
   private readonly mediaSourceService = inject(MediaSourceService);
   private readonly alphaTabService = inject(AlphaTabService);
+  private readonly youTubePlayerService = inject(YouTubePlayerService);
   private readonly ngZone = inject(NgZone);
+
+  /** The YouTube video saved in the tab's timing file, if any. */
+  public readonly savedVideoId = signal<string | null>(null);
 
   /** Latency correction in ms (positive = cursor waits, e.g. for Bluetooth). */
   public readonly latencyMs = signal(0);
@@ -299,46 +306,74 @@ export class SyncService {
     if (!file) {
       return false;
     }
+    const playbackType = this.playbackType();
+    const timingFile = await this.readTabTimingFile(file);
     const settings: TabTimingSettings = {
       bpmOverride: this.bpmOverride(),
       startOffsetMs: this.startOffsetMs(),
       syncPoints: this.syncPoints(),
       latencyMs: this.latencyMs(),
     };
+    const videoId =
+      playbackType === PlaybackMode.YouTube
+        ? (this.youTubePlayerService.videoId() ?? timingFile.youtube?.videoId)
+        : undefined;
+    if (videoId) {
+      settings.videoId = videoId;
+    }
+    timingFile[playbackType] = settings;
+    await this.writeTabTimingFile(file, timingFile);
+    if (videoId) {
+      this.savedVideoId.set(videoId);
+    }
+    this.saved.set(true);
+    return true;
+  }
+
+  /** Saves the loaded YouTube video to the tab's timing file, keeping the saved YouTube timing. */
+  public async saveTabVideo(): Promise<boolean> {
+    const file = this.alphaTabService.fileName();
+    const videoId = this.youTubePlayerService.videoId();
+    if (!file || !videoId) {
+      return false;
+    }
     const timingFile = await this.readTabTimingFile(file);
-    timingFile[this.playbackType()] = settings;
+    timingFile.youtube = {
+      ...DEFAULT_SONG_SETTINGS,
+      latencyMs: 0,
+      ...timingFile.youtube,
+      videoId,
+    };
+    await this.writeTabTimingFile(file, timingFile);
+    this.savedVideoId.set(videoId);
+    return true;
+  }
+
+  /**
+   * Writes a tab's timing file to the chosen folder (asking for it the first time), or downloads
+   * it when the browser can't write files.
+   */
+  private async writeTabTimingFile(file: string, timingFile: TabTimingFile): Promise<void> {
     const json = `${JSON.stringify(timingFile, null, 2)}\n`;
     const companionName = `${file}.json`;
     const directory = await getSavedTimingDirectory();
     if (directory) {
       const permission = await directory.requestPermission?.({ mode: 'readwrite' });
       if (permission === 'granted') {
-        const handle = await directory.getFileHandle(companionName, { create: true });
-        const writable = await handle.createWritable();
-        await writable.write(json);
-        await writable.close();
-        this.saved.set(true);
-        return true;
+        await writeTimingFile(directory, companionName, json);
+        return;
       }
     }
     if (!window.showDirectoryPicker) {
       downloadTimingFile(companionName, json);
-      this.saved.set(true);
-      return true;
+      return;
     }
     try {
       const picked = await window.showDirectoryPicker({ mode: 'readwrite' });
       await saveTimingDirectory(picked);
-      const handle = await picked.getFileHandle(companionName, { create: true });
-      const writable = await handle.createWritable();
-      await writable.write(json);
-      await writable.close();
-      this.saved.set(true);
-      return true;
+      await writeTimingFile(picked, companionName, json);
     } catch {
       downloadTimingFile(companionName, json);
-      this.saved.set(true);
-      return true;
     }
   }
 
@@ -494,6 +529,7 @@ export class SyncService {
     if (this.settingsLoad?.key === key) {
       return this.settingsLoad.done;
     }
+    this.savedVideoId.set(null);
     const done = this.readTabSettings(file, playbackType).then((settings) => {
       // A newer load replaced this one while the file was read.
       if (this.settingsLoad?.key !== key) {
@@ -505,9 +541,25 @@ export class SyncService {
       this.latencyMs.set(clampLatency(Number(settings.latencyMs) || 0));
       this.saved.set(false);
       this.resetTaps();
+      if (playbackType === PlaybackMode.YouTube) {
+        this.loadTabVideo(file, settings.videoId);
+      }
     });
     this.settingsLoad = { key, done };
     return done;
+  }
+
+  /**
+   * Cues the tab's video: the one last picked for the tab in this browser, else the one saved in
+   * its timing file. Without either, the current video stays.
+   */
+  private loadTabVideo(file: string | null, saved: unknown): void {
+    const savedId = typeof saved === 'string' ? parseYouTubeId(saved) : null;
+    this.savedVideoId.set(savedId);
+    const videoId = (file && localStorage.getItem(youTubeVideoKey(file))) || savedId;
+    if (videoId && videoId !== this.youTubePlayerService.videoId()) {
+      void this.youTubePlayerService.load(videoId);
+    }
   }
 
   private async readTabSettings(

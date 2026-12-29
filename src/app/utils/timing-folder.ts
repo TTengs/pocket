@@ -59,6 +59,17 @@ export async function saveTimingDirectory(directory: BrowserDirectoryHandle): Pr
   });
 }
 
+export async function writeTimingFile(
+  directory: BrowserDirectoryHandle,
+  name: string,
+  json: string,
+): Promise<void> {
+  const handle = await directory.getFileHandle(name, { create: true });
+  const writable = await handle.createWritable();
+  await writable.write(json);
+  await writable.close();
+}
+
 export function downloadTimingFile(name: string, json: string): void {
   const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
   const link = document.createElement('a');

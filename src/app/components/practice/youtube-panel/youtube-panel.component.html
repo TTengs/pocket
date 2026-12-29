@@ -34,8 +34,20 @@
       <p class="hint">Loading player…</p>
     }
   </div>
+  <button
+    type="button"
+    [disabled]="
+      !alphaTabService.fileName() || !youTubePlayerService.videoId() || videoSaved() || saving()
+    "
+    title="Saves the video in the tab's timing file, so it loads with the tab"
+    (click)="saveVideo()"
+  >
+    Save video for this tab
+  </button>
+  @if (videoSaved()) {
+    <p class="hint">✓ Saved in the tab's timing file; it loads with the tab.</p>
+  }
   <p class="hint">
-    Play with the transport or Space. The tab file remembers its video; sync settings are saved per
-    video.
+    Play with the transport or Space. This browser also remembers the last video per tab.
   </p>
 </section>

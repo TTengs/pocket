@@ -4,13 +4,12 @@ import {
   ElementRef,
   afterNextRender,
   computed,
-  effect,
   inject,
   signal,
-  untracked,
   viewChild,
 } from '@angular/core';
 import { AlphaTabService } from '../../../services/alphatab.service';
+import { SyncService } from '../../../services/sync.service';
 import { YouTubePlayerService } from '../../../services/youtube-player.service';
 import { parseYouTubeId, youTubeSearchUrl, youTubeVideoKey } from '../../../utils/youtube';
 
@@ -19,14 +18,24 @@ import { parseYouTubeId, youTubeSearchUrl, youTubeVideoKey } from '../../../util
   selector: 'app-youtube-panel',
   templateUrl: './youtube-panel.component.html',
   styleUrls: ['../../../../styles/panel.scss', './youtube-panel.component.scss'],
+  host: {
+    '(window:blur)': 'onWindowBlur()',
+  },
 })
 export class YouTubePanelComponent {
   protected readonly youTubePlayerService = inject(YouTubePlayerService);
   protected readonly alphaTabService = inject(AlphaTabService);
+  protected readonly syncService = inject(SyncService);
   private readonly host = viewChild.required<ElementRef<HTMLElement>>('host');
 
   protected readonly link = signal('');
   protected readonly invalid = signal(false);
+  protected readonly videoSaved = computed(
+    () =>
+      this.youTubePlayerService.videoId() !== null &&
+      this.youTubePlayerService.videoId() === this.syncService.savedVideoId(),
+  );
+  protected readonly saving = signal(false);
   protected readonly searchUrl = computed(() =>
     youTubeSearchUrl(this.alphaTabService.songTitle(), this.alphaTabService.artist()),
   );
@@ -34,17 +43,6 @@ export class YouTubePanelComponent {
   public constructor() {
     afterNextRender(() => void this.youTubePlayerService.attach(this.host().nativeElement));
     inject(DestroyRef).onDestroy(() => this.youTubePlayerService.detach(this.host().nativeElement));
-
-    // Each tab remembers its video.
-    effect(() => {
-      const file = this.alphaTabService.fileName();
-      const stored = file ? localStorage.getItem(youTubeVideoKey(file)) : null;
-      untracked(() => {
-        if (stored && stored !== this.youTubePlayerService.videoId()) {
-          void this.youTubePlayerService.load(stored);
-        }
-      });
-    });
   }
 
   protected loadLink(): void {
@@ -58,7 +56,31 @@ export class YouTubePanelComponent {
       localStorage.setItem(youTubeVideoKey(file), id);
     }
     this.link.set('');
+    // Leave the field, so Space plays/pauses instead of typing.
+    (document.activeElement as HTMLElement | null)?.blur();
     void this.youTubePlayerService.load(id);
+  }
+
+  /**
+   * Clicking the video focuses its iframe, which then gets all key presses (Space would bypass the
+   * app). Take focus back, so the keyboard shortcuts keep working; clicks still reach the player.
+   */
+  protected onWindowBlur(): void {
+    setTimeout(() => {
+      const active = document.activeElement;
+      if (active instanceof HTMLIFrameElement && this.host().nativeElement.contains(active)) {
+        active.blur();
+      }
+    });
+  }
+
+  protected async saveVideo(): Promise<void> {
+    this.saving.set(true);
+    try {
+      await this.syncService.saveTabVideo();
+    } finally {
+      this.saving.set(false);
+    }
   }
 
   protected openSearch(): void {

@@ -104,19 +104,24 @@ export default class PracticeComponent {
    * Z undo the last tap.
    */
   protected onKeydown(event: KeyboardEvent): void {
-    if (event.ctrlKey || event.metaKey || event.altKey || isEditable(event.target)) {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
     const canPlay = this.playbackService.canPlay();
+    if (isPlayPauseSpace(event)) {
+      // Also stops the page from scrolling and a focused control from reacting (button click,
+      // select opening, checkbox toggling).
+      event.preventDefault();
+      if (canPlay && !event.repeat) {
+        this.playbackService.togglePlay();
+      }
+      return;
+    }
+    if (isEditable(event.target)) {
+      return;
+    }
     const hasTrack = this.player()?.track() != null;
     switch (event.code) {
-      case 'Space':
-        // Also stops the page from scrolling and a focused button from being "clicked".
-        event.preventDefault();
-        if (canPlay && !event.repeat) {
-          this.playbackService.togglePlay();
-        }
-        break;
       case 'ArrowLeft':
       case 'ArrowRight':
         if (canPlay && !isRange(event.target)) {
@@ -172,7 +177,7 @@ export default class PracticeComponent {
 
   protected onKeyup(event: KeyboardEvent): void {
     // Buttons activate on Space keyup; the keydown handler already toggled playback.
-    if (event.code === 'Space' && !isEditable(event.target)) {
+    if (isPlayPauseSpace(event)) {
       event.preventDefault();
     }
   }
@@ -181,6 +186,29 @@ export default class PracticeComponent {
     this.spotifyPlayerService.disconnect();
     this.spotifyAuthService.logout();
   }
+}
+
+/** Space plays/pauses everywhere except in fields where it types a space. */
+function isPlayPauseSpace(event: KeyboardEvent): boolean {
+  return (
+    event.code === 'Space' &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !typesSpace(event.target)
+  );
+}
+
+function typesSpace(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return (
+    target.isContentEditable ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLInputElement &&
+      ['text', 'search', 'email', 'url', 'password', 'tel'].includes(target.type))
+  );
 }
 
 /** Elements where keys must keep their normal meaning (typing, choosing an option). */

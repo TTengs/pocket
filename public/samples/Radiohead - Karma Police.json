@@ -4,5 +4,33 @@
     "startOffsetMs": 1000,
     "syncPoints": [],
     "latencyMs": 0
+  },
+  "youtube": {
+    "bpmOverride": null,
+    "startOffsetMs": 1600,
+    "syncPoints": [
+      {
+        "barIndex": 48,
+        "barOccurrence": 0,
+        "mediaMs": 154935
+      },
+      {
+        "barIndex": 57,
+        "barOccurrence": 0,
+        "mediaMs": 183632
+      },
+      {
+        "barIndex": 65,
+        "barOccurrence": 0,
+        "mediaMs": 209102
+      },
+      {
+        "barIndex": 70,
+        "barOccurrence": 0,
+        "mediaMs": 224911
+      }
+    ],
+    "latencyMs": 0,
+    "videoId": "1uYWYWPc9HU"
   }
 }
