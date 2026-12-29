@@ -5,6 +5,6 @@ import { RouterOutlet } from '@angular/router';
   selector: 'app-root',
   imports: [RouterOutlet],
   template: '<router-outlet />',
-  styles: ':host { display: contents; }',
+  styleUrl: './app.scss',
 })
 export class App {}

@@ -1,0 +1,59 @@
+:host {
+  border-bottom: 1px solid var(--border);
+}
+
+.pick {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.4rem;
+
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+
+    &.invalid {
+      border-color: var(--danger);
+    }
+  }
+}
+
+.error {
+  color: var(--danger);
+}
+
+.embed {
+  position: relative;
+  // The IFrame API requires at least 200×200 px; the sidebar is too narrow for 16:9 at that height.
+  height: 200px;
+  background: #000;
+  border-radius: 4px;
+  overflow: hidden;
+
+  .host {
+    position: absolute;
+    inset: 0;
+  }
+
+  // The player's wrapper and iframe are created by the YouTube API.
+  .host ::ng-deep div,
+  .host ::ng-deep iframe {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+
+  .hint {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 1rem;
+    text-align: center;
+  }
+
+  &.empty .host {
+    visibility: hidden;
+  }
+}

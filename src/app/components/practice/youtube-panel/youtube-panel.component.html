@@ -1,0 +1,53 @@
+<section>
+  <h3>YouTube</h3>
+  <form class="pick" (submit)="$event.preventDefault(); loadLink()">
+    <input
+      type="text"
+      aria-label="YouTube link or video ID"
+      placeholder="Paste a YouTube link…"
+      [class.invalid]="invalid()"
+      [value]="link()"
+      (input)="link.set($any($event.target).value); invalid.set(false)"
+    />
+    <button type="submit" [disabled]="!link().trim()">Load</button>
+  </form>
+  @if (invalid()) {
+    <p class="hint error">That doesn't look like a YouTube link or video ID.</p>
+  }
+  <button
+    type="button"
+    [disabled]="!searchUrl()"
+    [title]="
+      searchUrl()
+        ? 'Opens YouTube in a new tab; copy the video link and paste it above'
+        : 'Open a tab with a song title first'
+    "
+    (click)="openSearch()"
+  >
+    Search on YouTube ↗
+  </button>
+  <div class="embed" [class.empty]="!youTubePlayerService.videoId()">
+    <div #host class="host"></div>
+    @if (!youTubePlayerService.videoId()) {
+      <p class="hint">Paste a link to the song's video to play it here.</p>
+    } @else if (youTubePlayerService.loading()) {
+      <p class="hint">Loading player…</p>
+    }
+  </div>
+  <button
+    type="button"
+    [disabled]="
+      !alphaTabService.fileName() || !youTubePlayerService.videoId() || videoSaved() || saving()
+    "
+    title="Saves the video in the tab's timing file, so it loads with the tab"
+    (click)="saveVideo()"
+  >
+    Save video for this tab
+  </button>
+  @if (videoSaved()) {
+    <p class="hint">✓ Saved in the tab's timing file; it loads with the tab.</p>
+  }
+  <p class="hint">
+    Play with the transport or Space. This browser also remembers the last video per tab.
+  </p>
+</section>

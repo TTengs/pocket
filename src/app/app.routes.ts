@@ -1,7 +1,16 @@
 import { Routes } from '@angular/router';
+import { RouteNavigationService } from './services/route-navigation.service';
 
 export const routes: Routes = [
-  { path: '', loadComponent: () => import('./practice/practice').then((m) => m.PracticeComponent) },
-  { path: 'callback', loadComponent: () => import('./callback/callback').then((m) => m.CallbackComponent) },
-  { path: '**', redirectTo: '' },
+  {
+    path: RouteNavigationService.PRACTICE,
+    loadComponent: async () => import('./components/practice/practice.component'),
+    pathMatch: 'full',
+  },
+  {
+    path: RouteNavigationService.CALLBACK,
+    loadComponent: async () => import('./components/callback/callback.component'),
+    pathMatch: 'full',
+  },
+  { path: '**', redirectTo: RouteNavigationService.PRACTICE },
 ];
