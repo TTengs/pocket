@@ -10,6 +10,7 @@ import { SpotifyPlayerService } from '../../services/spotify-player.service';
 import { SyncService } from '../../services/sync.service';
 import { TAB_EXTENSIONS } from '../../utils/library';
 import { DrumKeyPanelComponent } from './drum-key-panel/drum-key-panel.component';
+import { SaveTabDialogComponent } from './save-tab-dialog/save-tab-dialog.component';
 import { PracticePanelComponent } from './practice-panel/practice-panel.component';
 import { SyncPanelComponent } from './sync-panel/sync-panel.component';
 import { TabViewComponent } from './tab-view/tab-view.component';
@@ -39,6 +40,7 @@ function loadPane(): PanelPane {
     DrumKeyPanelComponent,
     YouTubePanelComponent,
     TransportComponent,
+    SaveTabDialogComponent,
   ],
   templateUrl: './practice.component.html',
   styleUrl: './practice.component.scss',
@@ -154,6 +156,13 @@ export default class PracticeComponent {
       menu.hidePopover();
     }
     input.value = '';
+  }
+
+  protected async onUnlock(event: Event, password: HTMLInputElement): Promise<void> {
+    event.preventDefault();
+    if (await this.libraryService.unlock(password.value)) {
+      password.value = '';
+    }
   }
 
   protected onTrackPicked(event: Event): void {

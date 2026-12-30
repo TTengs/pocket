@@ -113,6 +113,16 @@
           }
         </select>
       </label>
+      @if (alphaTabService.fileName() && alphaTabService.libraryTab() === null) {
+        <button
+          type="button"
+          title="Save this tab and its timing to your library as Artist - Song"
+          [disabled]="libraryService.busy()"
+          (click)="tabMenu.hidePopover(); saveTabDialog.open()"
+        >
+          💾 Save to library…
+        </button>
+      }
       <label
         class="file button"
         title="Upload Guitar Pro files and their timing files (Song.gp + Song.json)"
@@ -128,10 +138,44 @@
           hidden
         />
       </label>
+      <button
+        type="button"
+        [disabled]="libraryService.busy()"
+        (click)="libraryService.lockLibrary()"
+      >
+        🔒 Lock library
+      </button>
     }
-    @case ('forbidden') {
+    @case ('locked') {
       <hr />
-      <p class="hint">This Spotify account has no access to the tab library.</p>
+      <form class="unlock" (submit)="onUnlock($event, password)">
+        <input
+          class="visually-hidden"
+          type="text"
+          name="username"
+          autocomplete="username"
+          value="pocket"
+          tabindex="-1"
+          aria-hidden="true"
+        />
+        <label class="field">
+          <span>Library</span>
+          <input
+            #password
+            type="password"
+            name="password"
+            autocomplete="current-password"
+            enterkeyhint="go"
+            placeholder="Password"
+            aria-label="Library password"
+            required
+          />
+        </label>
+        <button type="submit" [disabled]="libraryService.busy()">🔓 Unlock library</button>
+        @if (libraryService.unlockError(); as err) {
+          <p class="hint">{{ err }}</p>
+        }
+      </form>
     }
   }
   @if (alphaTabService.tracks().length) {
@@ -270,6 +314,8 @@
     </div>
   </aside>
 </main>
+
+<app-save-tab-dialog #saveTabDialog />
 
 <app-transport (openPractice)="openPane('practice')">
   @if (playbackService.externalMode() && activePane() === 'sync') {

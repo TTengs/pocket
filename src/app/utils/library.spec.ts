@@ -1,4 +1,4 @@
-import { isValidLibraryName, libraryUpload } from './library';
+import { isValidLibraryName, libraryTabName, libraryUpload, parseArtistSong } from './library';
 
 describe('libraryUpload', () => {
   it('maps Guitar Pro files to tab names', () => {
@@ -31,5 +31,34 @@ describe('isValidLibraryName', () => {
     for (const name of ['', ' x', 'x ', '.x', 'a/b', 'a\\b', 'a:b', 'a\nb', 'x'.repeat(201)]) {
       expect(isValidLibraryName(name)).toBe(false);
     }
+  });
+});
+
+describe('parseArtistSong', () => {
+  it('splits Artist - Song file names', () => {
+    expect(parseArtistSong('Radiohead - Karma Police.gp')).toEqual({
+      artist: 'Radiohead',
+      song: 'Karma Police',
+    });
+    expect(parseArtistSong('AC/DC – Back in Black.gp5')).toEqual({
+      artist: 'AC/DC',
+      song: 'Back in Black',
+    });
+    expect(parseArtistSong('Foo Fighters - Everlong - Live.gpx')).toEqual({
+      artist: 'Foo Fighters',
+      song: 'Everlong - Live',
+    });
+  });
+
+  it('returns null for other names', () => {
+    expect(parseArtistSong('karma_police.gp')).toBeNull();
+    expect(parseArtistSong('Jay-Z.gp')).toBeNull();
+    expect(parseArtistSong(' - Song.gp')).toBeNull();
+  });
+});
+
+describe('libraryTabName', () => {
+  it('joins artist and song', () => {
+    expect(libraryTabName({ artist: ' Radiohead ', song: 'Creep ' })).toBe('Radiohead - Creep');
   });
 });

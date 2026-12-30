@@ -38,6 +38,7 @@ export class AlphaTabService implements OnDestroy {
   public readonly fileName = signal<string | null>(null);
   /** The library name of the loaded tab, or null when it isn't from the library (LibraryService). */
   public readonly libraryTab = signal<string | null>(null);
+  private bytes: Uint8Array | null = null;
   public readonly title = signal<string | null>(null);
   public readonly songTitle = signal<string | null>(null);
   public readonly artist = signal<string | null>(null);
@@ -200,6 +201,17 @@ export class AlphaTabService implements OnDestroy {
     this.loadBytes(new Uint8Array(await file.arrayBuffer()), file.name);
   }
 
+  /** The file of the loaded tab, e.g. to save it to the library. */
+  public currentBytes(): Uint8Array | null {
+    return this.bytes;
+  }
+
+  /** The loaded tab was saved to the library as `name`; its timing now lives there. */
+  public markLibraryTab(name: string): void {
+    this.libraryTab.set(name);
+    this.fileName.set(name);
+  }
+
   public loadBytes(bytes: Uint8Array, name: string, libraryTab: string | null = null): void {
     const api = this.api;
     if (!api) {
@@ -215,6 +227,7 @@ export class AlphaTabService implements OnDestroy {
       }));
       const drums = tracks.find((t) => t.isPercussion) ?? tracks[0];
       this.timeline.set(null);
+      this.bytes = bytes;
       this.libraryTab.set(libraryTab);
       this.fileName.set(name);
       this.title.set([score.artist, score.title].filter(Boolean).join(' – ') || name);

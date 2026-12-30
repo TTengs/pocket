@@ -1,175 +1,197 @@
-// Package auth lets requests through only for allowed Spotify users.
-//
-// The browser sends its Spotify access token (from the PKCE login) as a Bearer token. The token is
-// checked by asking Spotify who it belongs to (GET /v1/me), and the user id is compared with an
-// allowlist. Results are cached briefly so not every request reaches Spotify.
+// Package auth protects the library with a password. Logging in sets a signed, HttpOnly session
+// cookie, so it works in any browser (also where Spotify can't play, such as iPadOS).
 package auth
 
 import (
-	"context"
+	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	DefaultMeURL = "https://api.spotify.com/v1/me"
-	// Cache lifetimes; Spotify tokens live for an hour.
-	validTTL   = 5 * time.Minute
-	invalidTTL = time.Minute
-	maxEntries = 1000
+	// CookieName is the session cookie. It is only sent to /api.
+	CookieName = "pocket_session"
+	// SessionTTL is how long a login lasts.
+	SessionTTL = 180 * 24 * time.Hour
+
+	// Failed logins are limited globally: a burst of maxFailures, then one per failureRefill.
+	maxFailures   = 10
+	failureRefill = 10 * time.Second
 )
 
-var (
-	ErrNoToken      = errors.New("missing bearer token")
-	ErrInvalidToken = errors.New("invalid Spotify token")
-	ErrForbidden    = errors.New("Spotify user is not allowed")
-)
+// Auth checks the password and issues and verifies session tokens. Tokens are signed with a key
+// derived from the password, so changing the password logs every device out.
+type Auth struct {
+	password [32]byte
+	key      []byte
+	// Now is the clock; tests replace it.
+	Now func() time.Time
 
-type ctxKey struct{}
-
-// UserID returns the Spotify user id of an authenticated request.
-func UserID(ctx context.Context) string {
-	id, _ := ctx.Value(ctxKey{}).(string)
-	return id
+	mu       sync.Mutex
+	failures float64
+	lastFail time.Time
 }
 
-type entry struct {
-	userID  string
-	err     error
-	expires time.Time
+// New returns an Auth for password. With an empty password the library is disabled: every login
+// fails and no session is valid.
+func New(password string) *Auth {
+	a := &Auth{Now: time.Now}
+	if password != "" {
+		a.password = sha256.Sum256([]byte(password))
+		mac := hmac.New(sha256.New, []byte("pocket-session-v1"))
+		mac.Write([]byte(password))
+		a.key = mac.Sum(nil)
+	}
+	return a
 }
 
-// Verifier resolves Spotify access tokens to allowed user ids.
-type Verifier struct {
-	MeURL  string
-	Client *http.Client
-	Now    func() time.Time
-
-	allowed map[string]bool
-	mu      sync.Mutex
-	cache   map[[32]byte]entry
+// Enabled reports whether a password is configured.
+func (a *Auth) Enabled() bool {
+	return a.key != nil
 }
 
-// NewVerifier allows the given Spotify user ids. With none, every request is refused.
-func NewVerifier(allowedUserIDs []string) *Verifier {
-	allowed := map[string]bool{}
-	for _, id := range allowedUserIDs {
-		if id = strings.TrimSpace(id); id != "" {
-			allowed[id] = true
+// CheckPassword compares in constant time.
+func (a *Auth) CheckPassword(password string) bool {
+	if !a.Enabled() {
+		return false
+	}
+	sum := sha256.Sum256([]byte(password))
+	return subtle.ConstantTimeCompare(sum[:], a.password[:]) == 1
+}
+
+// NewToken returns a session token valid for SessionTTL: "<expiry unix>.<signature>".
+func (a *Auth) NewToken() string {
+	expiry := strconv.FormatInt(a.Now().Add(SessionTTL).Unix(), 10)
+	return expiry + "." + a.sign(expiry)
+}
+
+// Valid reports whether token was issued by this server (with the current password) and hasn't expired.
+func (a *Auth) Valid(token string) bool {
+	if !a.Enabled() {
+		return false
+	}
+	expiry, sig, ok := strings.Cut(token, ".")
+	if !ok || !hmac.Equal([]byte(sig), []byte(a.sign(expiry))) {
+		return false
+	}
+	unix, err := strconv.ParseInt(expiry, 10, 64)
+	return err == nil && a.Now().Before(time.Unix(unix, 0))
+}
+
+func (a *Auth) sign(s string) string {
+	mac := hmac.New(sha256.New, a.key)
+	mac.Write([]byte(s))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// Authenticated reports whether the request carries a valid session cookie.
+func (a *Auth) Authenticated(r *http.Request) bool {
+	c, err := r.Cookie(CookieName)
+	return err == nil && a.Valid(c.Value)
+}
+
+// allowAttempt reports whether a login may be tried now (false while too many have failed).
+func (a *Auth) allowAttempt() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refill()
+	return a.failures < maxFailures
+}
+
+func (a *Auth) recordFailure() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.refill()
+	a.failures++
+}
+
+func (a *Auth) refill() {
+	now := a.Now()
+	if !a.lastFail.IsZero() {
+		a.failures -= float64(now.Sub(a.lastFail)) / float64(failureRefill)
+		if a.failures < 0 {
+			a.failures = 0
 		}
 	}
-	return &Verifier{
-		MeURL:   DefaultMeURL,
-		Client:  &http.Client{Timeout: 10 * time.Second},
-		Now:     time.Now,
-		allowed: allowed,
-		cache:   map[[32]byte]entry{},
-	}
+	a.lastFail = now
 }
 
-// AllowedCount is the number of allowed users.
-func (v *Verifier) AllowedCount() int {
-	return len(v.allowed)
+// Login handles POST {"password": "..."}: 204 with the session cookie, 401 for a wrong password,
+// 429 after too many failures and 503 when no password is configured.
+func (a *Auth) Login(w http.ResponseWriter, r *http.Request) {
+	if !a.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "the library has no password (set POCKET_PASSWORD)")
+		return
+	}
+	if !a.allowAttempt() {
+		w.Header().Set("Retry-After", strconv.Itoa(int(failureRefill/time.Second)))
+		writeError(w, http.StatusTooManyRequests, "too many attempts, try again shortly")
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "expected {\"password\": \"...\"}")
+		return
+	}
+	if !a.CheckPassword(body.Password) {
+		a.recordFailure()
+		writeError(w, http.StatusUnauthorized, "wrong password")
+		return
+	}
+	a.setCookie(w, r, a.NewToken(), int(SessionTTL/time.Second))
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// Verify returns the user id of an allowed token, or ErrInvalidToken / ErrForbidden.
-func (v *Verifier) Verify(ctx context.Context, token string) (string, error) {
-	if token == "" {
-		return "", ErrNoToken
-	}
-	key := sha256.Sum256([]byte(token))
-	now := v.Now()
-
-	v.mu.Lock()
-	cached, ok := v.cache[key]
-	v.mu.Unlock()
-	if ok && now.Before(cached.expires) {
-		return cached.userID, cached.err
-	}
-
-	userID, err := v.lookup(ctx, token)
-	if err != nil && !errors.Is(err, ErrInvalidToken) {
-		// Spotify unreachable or failing: don't cache, let the client retry.
-		return "", err
-	}
-	if err == nil && !v.allowed[userID] {
-		err = ErrForbidden
-	}
-	ttl := validTTL
-	if errors.Is(err, ErrInvalidToken) {
-		ttl = invalidTTL
-	}
-
-	v.mu.Lock()
-	if len(v.cache) >= maxEntries {
-		for k, e := range v.cache {
-			if !now.Before(e.expires) {
-				delete(v.cache, k)
-			}
-		}
-		if len(v.cache) >= maxEntries {
-			clear(v.cache)
-		}
-	}
-	v.cache[key] = entry{userID: userID, err: err, expires: now.Add(ttl)}
-	v.mu.Unlock()
-	return userID, err
+// Logout clears the session cookie.
+func (a *Auth) Logout(w http.ResponseWriter, r *http.Request) {
+	a.setCookie(w, r, "", -1)
+	w.WriteHeader(http.StatusNoContent)
 }
 
-func (v *Verifier) lookup(ctx context.Context, token string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.MeURL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := v.Client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("spotify /me: %w", err)
-	}
-	defer res.Body.Close()
-	switch {
-	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusBadRequest:
-		return "", ErrInvalidToken
-	case res.StatusCode != http.StatusOK:
-		return "", fmt.Errorf("spotify /me: status %d", res.StatusCode)
-	}
-	var me struct {
-		ID string `json:"id"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&me); err != nil {
-		return "", fmt.Errorf("spotify /me: %w", err)
-	}
-	if me.ID == "" {
-		return "", ErrInvalidToken
-	}
-	return me.ID, nil
-}
-
-// Middleware rejects requests without an allowed Spotify token: 401 for a missing or invalid
-// token, 403 for a user that isn't allowed, 502 when Spotify can't be reached.
-func (v *Verifier) Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		userID, err := v.Verify(r.Context(), strings.TrimSpace(token))
-		switch {
-		case err == nil:
-			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, userID)))
-		case errors.Is(err, ErrNoToken), errors.Is(err, ErrInvalidToken):
-			w.Header().Set("WWW-Authenticate", `Bearer realm="pocket"`)
-			http.Error(w, err.Error(), http.StatusUnauthorized)
-		case errors.Is(err, ErrForbidden):
-			slog.Warn("refused Spotify user", "user", userID)
-			http.Error(w, err.Error(), http.StatusForbidden)
-		default:
-			slog.Error("verify Spotify token", "err", err)
-			http.Error(w, "could not verify Spotify token", http.StatusBadGateway)
-		}
+// Session reports {"enabled": <password configured>, "authenticated": <valid session>}.
+func (a *Auth) Session(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]bool{
+		"enabled":       a.Enabled(),
+		"authenticated": a.Authenticated(r),
 	})
+}
+
+// Middleware only lets requests with a valid session through (401 otherwise).
+func (a *Auth) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.Authenticated(r) {
+			writeError(w, http.StatusUnauthorized, "log in to the library")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *Auth) setCookie(w http.ResponseWriter, r *http.Request, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     CookieName,
+		Value:    value,
+		Path:     "/api",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		// Railway terminates TLS in front of the server; locally it runs over plain http.
+		Secure:   r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }

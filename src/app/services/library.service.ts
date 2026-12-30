@@ -1,8 +1,7 @@
-import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { TabTimingFile } from '../models/sync.model';
 import { libraryUpload } from '../utils/library';
 import { AlphaTabService } from './alphatab.service';
-import { SpotifyAuthService } from './spotify-auth.service';
 
 /** A tab stored on the Pocket server (see server/). */
 export interface LibraryTab {
@@ -13,73 +12,118 @@ export interface LibraryTab {
 }
 
 /**
- * - `off`: logged out, the library isn't used.
+ * - `off`: the server has no library password set, the library isn't used.
  * - `unavailable`: no Pocket server (static hosting, `ng serve` without it) or it can't be reached.
- * - `forbidden`: the Spotify account isn't on the server's allowlist.
+ * - `locked`: the library needs its password (see `unlock`).
  */
-export type LibraryStatus = 'off' | 'checking' | 'ready' | 'forbidden' | 'unavailable';
+export type LibraryStatus = 'off' | 'checking' | 'locked' | 'ready' | 'unavailable';
+
+interface Session {
+  enabled: boolean;
+  authenticated: boolean;
+}
 
 /**
- * The private tab library on the Pocket server. Requests carry the Spotify access token; the
- * server only lets allowed Spotify users in. Without it the app works with local files only.
+ * The private tab library on the Pocket server. It is unlocked with the server's password, which
+ * sets a session cookie. Without it the app works with local files only.
  */
 @Injectable({ providedIn: 'root' })
 export class LibraryService {
-  private readonly spotifyAuthService = inject(SpotifyAuthService);
   private readonly alphaTabService = inject(AlphaTabService);
 
-  public readonly status = signal<LibraryStatus>('off');
+  public readonly status = signal<LibraryStatus>('checking');
   public readonly tabs = signal<LibraryTab[]>([]);
   public readonly busy = signal(false);
   public readonly error = signal<string | null>(null);
+  /** Why the last unlock failed. */
+  public readonly unlockError = signal<string | null>(null);
   public readonly ready = computed(() => this.status() === 'ready');
 
   public constructor() {
-    effect(() => {
-      const loggedIn = this.spotifyAuthService.isLoggedIn();
-      untracked(() => {
-        if (loggedIn) {
-          void this.refresh();
-        } else {
-          this.status.set('off');
-          this.tabs.set([]);
-        }
-      });
-    });
+    void this.refresh();
   }
 
-  /** Checks access and reloads the list of tabs. */
+  /** Checks the session and reloads the list of tabs. */
   public async refresh(): Promise<void> {
     if (this.status() !== 'ready') {
       this.status.set('checking');
     }
     try {
-      const response = await this.request('/api/tabs');
+      const response = await fetch('/api/session');
       // Without the server, static hosting answers /api/* with index.html.
-      if (response.ok && response.headers.get('Content-Type')?.includes('application/json')) {
-        this.tabs.set((await response.json()) as LibraryTab[]);
-        this.status.set('ready');
-      } else {
-        this.tabs.set([]);
-        this.status.set(response.status === 403 ? 'forbidden' : 'unavailable');
+      if (!response.ok || !isJson(response)) {
+        this.lock('unavailable');
+        return;
       }
-    } catch {
-      this.tabs.set([]);
-      this.status.set('unavailable');
+      const session = (await response.json()) as Session;
+      if (!session.enabled) {
+        this.lock('off');
+      } else if (!session.authenticated) {
+        this.lock('locked');
+      } else {
+        const tabs = await fetch('/api/tabs');
+        this.ok(tabs, 'load your library');
+        this.tabs.set((await tabs.json()) as LibraryTab[]);
+        this.status.set('ready');
+      }
+    } catch (e) {
+      if (this.status() === 'checking') {
+        this.lock('unavailable');
+      } else {
+        this.error.set(e instanceof Error ? e.message : String(e));
+      }
     }
+  }
+
+  /** Logs in with the library password; returns whether it worked. */
+  public async unlock(password: string): Promise<boolean> {
+    this.busy.set(true);
+    this.unlockError.set(null);
+    try {
+      const response = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      if (!response.ok) {
+        this.unlockError.set(
+          response.status === 401
+            ? 'Wrong password.'
+            : response.status === 429
+              ? 'Too many attempts, try again in a minute.'
+              : `Could not unlock the library (${response.status}).`,
+        );
+        return false;
+      }
+      await this.refresh();
+      return this.ready();
+    } catch {
+      this.unlockError.set('Could not reach the server.');
+      return false;
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  /** Logs out on this device. */
+  public async lockLibrary(): Promise<void> {
+    await this.run(async () => {
+      this.ok(await fetch('/api/logout', { method: 'POST' }), 'lock the library');
+      this.lock('locked');
+    });
   }
 
   /** Loads a library tab; its timing is then read from and saved to the library. */
   public async open(name: string): Promise<void> {
     await this.run(async () => {
-      const response = await this.ok(await this.request(tabUrl(name)), `load ${name}`);
+      const response = this.ok(await fetch(tabUrl(name)), `load ${name}`);
       this.alphaTabService.loadBytes(new Uint8Array(await response.arrayBuffer()), name, name);
     });
   }
 
   /** The tab's timing file, or null when it has none. Throws when it can't be read. */
   public async readTiming(name: string): Promise<TabTimingFile | null> {
-    const response = await this.request(`${tabUrl(name)}/timing`);
+    const response = await fetch(`${tabUrl(name)}/timing`);
     if (response.status === 404) {
       return null;
     }
@@ -88,7 +132,7 @@ export class LibraryService {
 
   public async writeTiming(name: string, json: string): Promise<void> {
     await this.run(async () => {
-      const response = await this.request(`${tabUrl(name)}/timing`, {
+      const response = await fetch(`${tabUrl(name)}/timing`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: json,
@@ -114,7 +158,7 @@ export class LibraryService {
             continue;
           }
           const isTab = target.kind === 'tab';
-          const response = await this.request(
+          const response = await fetch(
             isTab ? tabUrl(target.name) : `${tabUrl(target.name)}/timing`,
             {
               method: 'PUT',
@@ -139,6 +183,41 @@ export class LibraryService {
     }
   }
 
+  /**
+   * Saves the loaded tab to the library as `name`, with its timing file if it has one, and
+   * switches it to the library tab. Returns whether it worked.
+   */
+  public async saveTab(name: string, timing: TabTimingFile | null): Promise<boolean> {
+    const bytes = this.alphaTabService.currentBytes();
+    if (!bytes) {
+      return false;
+    }
+    let saved = false;
+    await this.run(async () => {
+      try {
+        const tab = await fetch(tabUrl(name), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: new Blob([bytes as BlobPart]),
+        });
+        this.ok(tab, `save ${name}`);
+        if (timing) {
+          const response = await fetch(`${tabUrl(name)}/timing`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: `${JSON.stringify(timing, null, 2)}\n`,
+          });
+          this.ok(response, `save timing of ${name}`);
+        }
+        this.alphaTabService.markLibraryTab(name);
+        saved = true;
+      } finally {
+        await this.refresh();
+      }
+    });
+    return saved;
+  }
+
   private async run(task: () => Promise<void>, rethrow = false): Promise<void> {
     this.busy.set(true);
     this.error.set(null);
@@ -154,21 +233,20 @@ export class LibraryService {
     }
   }
 
-  private async request(url: string, init: RequestInit = {}): Promise<Response> {
-    const token = await this.spotifyAuthService.getAccessToken();
-    if (!token) {
-      throw new Error('Log in with Spotify to use your library.');
-    }
-    const headers = new Headers(init.headers);
-    headers.set('Authorization', `Bearer ${token}`);
-    return fetch(url, { ...init, headers });
-  }
-
   private ok(response: Response, what: string): Response {
+    if (response.status === 401) {
+      this.lock('locked');
+      throw new Error('The library is locked; unlock it from the tab menu.');
+    }
     if (!response.ok) {
       throw new Error(`Could not ${what} (${response.status})`);
     }
     return response;
+  }
+
+  private lock(status: LibraryStatus): void {
+    this.status.set(status);
+    this.tabs.set([]);
   }
 
   private markTiming(name: string): void {
@@ -178,4 +256,8 @@ export class LibraryService {
 
 function tabUrl(name: string): string {
   return `/api/tabs/${encodeURIComponent(name)}`;
+}
+
+function isJson(response: Response): boolean {
+  return response.headers.get('Content-Type')?.includes('application/json') ?? false;
 }

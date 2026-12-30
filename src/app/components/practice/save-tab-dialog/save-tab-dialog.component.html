@@ -1,0 +1,45 @@
+<dialog #dialog aria-labelledby="save-tab-title">
+  <form (submit)="save($event)">
+    <h2 id="save-tab-title">Save to library</h2>
+    <label>
+      <span>Artist</span>
+      <input
+        name="artist"
+        autocomplete="off"
+        enterkeyhint="next"
+        required
+        [value]="artist()"
+        (input)="onInput('artist', $event)"
+      />
+    </label>
+    <label>
+      <span>Song</span>
+      <input
+        name="song"
+        autocomplete="off"
+        enterkeyhint="done"
+        required
+        [value]="song()"
+        (input)="onInput('song', $event)"
+      />
+    </label>
+    <p class="hint">
+      @if (exists()) {
+        <strong>{{ name() }}</strong> is already in your library and will be replaced.
+      } @else if (valid()) {
+        Saved as <strong>{{ name() }}</strong>, with its timing.
+      } @else {
+        Enter the artist and the song; names can't contain / \ or :.
+      }
+    </p>
+    @if (libraryService.error(); as err) {
+      <p class="error">{{ err }}</p>
+    }
+    <div class="actions">
+      <button type="button" (click)="close()">Cancel</button>
+      <button type="submit" class="primary" [disabled]="!valid() || libraryService.busy()">
+        {{ libraryService.busy() ? 'Saving…' : exists() ? 'Replace' : 'Save' }}
+      </button>
+    </div>
+  </form>
+</dialog>

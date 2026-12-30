@@ -1,126 +1,117 @@
 package auth
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"strings"
 	"testing"
 	"time"
 )
 
-// fakeSpotify answers /v1/me: "good" belongs to "me", "other" to "someone-else", anything else is
-// rejected. "down" makes it fail.
-func fakeSpotify(t *testing.T, calls *atomic.Int32) *httptest.Server {
-	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		switch r.Header.Get("Authorization") {
-		case "Bearer good":
-			_, _ = w.Write([]byte(`{"id":"me","display_name":"Me"}`))
-		case "Bearer other":
-			_, _ = w.Write([]byte(`{"id":"someone-else"}`))
-		case "Bearer down":
-			w.WriteHeader(http.StatusServiceUnavailable)
-		default:
-			w.WriteHeader(http.StatusUnauthorized)
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time { return c.t }
+
+func newAuth(password string) (*Auth, *clock) {
+	c := &clock{t: time.Unix(1_800_000_000, 0)}
+	a := New(password)
+	a.Now = c.now
+	return a, c
+}
+
+func TestPasswordAndTokens(t *testing.T) {
+	a, c := newAuth("correct horse")
+	if !a.Enabled() || !a.CheckPassword("correct horse") || a.CheckPassword("wrong") || a.CheckPassword("") {
+		t.Fatal("password check")
+	}
+	token := a.NewToken()
+	if !a.Valid(token) {
+		t.Fatal("fresh token invalid")
+	}
+	for _, bad := range []string{"", "x", token + "x", "9999999999." + strings.Split(token, ".")[1]} {
+		if a.Valid(bad) {
+			t.Errorf("Valid(%q)", bad)
 		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv
-}
-
-func newVerifier(t *testing.T, calls *atomic.Int32) (*Verifier, *time.Time) {
-	v := NewVerifier([]string{" me ", ""})
-	v.MeURL = fakeSpotify(t, calls).URL
-	now := time.Unix(1_700_000_000, 0)
-	v.Now = func() time.Time { return now }
-	return v, &now
-}
-
-func TestVerify(t *testing.T) {
-	var calls atomic.Int32
-	v, now := newVerifier(t, &calls)
-	ctx := context.Background()
-
-	if id, err := v.Verify(ctx, "good"); err != nil || id != "me" {
-		t.Fatalf("good = %q, %v", id, err)
 	}
-	if _, err := v.Verify(ctx, "other"); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("other: %v", err)
+	if other, _ := newAuth("other"); other.Valid(token) {
+		t.Error("token valid with another password")
 	}
-	if _, err := v.Verify(ctx, "bad"); !errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("bad: %v", err)
-	}
-	if _, err := v.Verify(ctx, ""); !errors.Is(err, ErrNoToken) {
-		t.Fatalf("empty: %v", err)
-	}
-	if _, err := v.Verify(ctx, "down"); err == nil || errors.Is(err, ErrInvalidToken) {
-		t.Fatalf("down: %v", err)
-	}
-
-	// Results are cached.
-	before := calls.Load()
-	_, _ = v.Verify(ctx, "good")
-	_, _ = v.Verify(ctx, "other")
-	_, _ = v.Verify(ctx, "bad")
-	if calls.Load() != before {
-		t.Fatalf("expected cached results, got %d new calls", calls.Load()-before)
-	}
-	// Failures to reach Spotify are not cached.
-	_, _ = v.Verify(ctx, "down")
-	if calls.Load() != before+1 {
-		t.Fatal("expected an outage not to be cached")
-	}
-
-	// And expire.
-	*now = now.Add(validTTL + time.Second)
-	_, _ = v.Verify(ctx, "good")
-	if calls.Load() != before+2 {
-		t.Fatal("expected cache entry to expire")
+	c.t = c.t.Add(SessionTTL + time.Second)
+	if a.Valid(token) {
+		t.Error("expired token valid")
 	}
 }
 
-func TestNoAllowedUsersRefusesEveryone(t *testing.T) {
-	var calls atomic.Int32
-	v := NewVerifier(nil)
-	v.MeURL = fakeSpotify(t, &calls).URL
-	if _, err := v.Verify(context.Background(), "good"); !errors.Is(err, ErrForbidden) {
-		t.Fatalf("err = %v, want ErrForbidden", err)
+func TestDisabled(t *testing.T) {
+	a, _ := newAuth("")
+	if a.Enabled() || a.CheckPassword("") || a.Valid(a.NewToken()) {
+		t.Fatal("empty password must disable the library")
+	}
+	w := httptest.NewRecorder()
+	a.Login(w, httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"password":""}`)))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("login = %d", w.Code)
 	}
 }
 
-func TestMiddleware(t *testing.T) {
-	var calls atomic.Int32
-	v, _ := newVerifier(t, &calls)
-	h := v.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(UserID(r.Context())))
+func login(a *Auth, password string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	a.Login(w, httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"password":"`+password+`"}`)))
+	return w
+}
+
+func TestLoginSetsCookieAndMiddleware(t *testing.T) {
+	a, _ := newAuth("pw")
+	protected := a.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTeapot)
 	}))
 
-	cases := []struct {
-		header string
-		status int
-	}{
-		{"Bearer good", http.StatusOK},
-		{"", http.StatusUnauthorized},
-		{"Basic good", http.StatusUnauthorized},
-		{"Bearer bad", http.StatusUnauthorized},
-		{"Bearer other", http.StatusForbidden},
-		{"Bearer down", http.StatusBadGateway},
+	w := login(a, "pw")
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("login = %d", w.Code)
 	}
-	for _, c := range cases {
-		req := httptest.NewRequest(http.MethodGet, "/api/tabs", nil)
-		if c.header != "" {
-			req.Header.Set("Authorization", c.header)
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != CookieName || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode || cookies[0].Path != "/api" {
+		t.Fatalf("cookie = %+v", cookies)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/tabs", nil)
+	w = httptest.NewRecorder()
+	protected.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("without cookie = %d", w.Code)
+	}
+	req.AddCookie(cookies[0])
+	w = httptest.NewRecorder()
+	protected.ServeHTTP(w, req)
+	if w.Code != http.StatusTeapot {
+		t.Fatalf("with cookie = %d", w.Code)
+	}
+}
+
+func TestSecureCookieBehindTLSProxy(t *testing.T) {
+	a, _ := newAuth("pw")
+	req := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"password":"pw"}`))
+	req.Header.Set("X-Forwarded-Proto", "https")
+	w := httptest.NewRecorder()
+	a.Login(w, req)
+	if c := w.Result().Cookies(); len(c) != 1 || !c[0].Secure {
+		t.Fatalf("cookie = %+v", c)
+	}
+}
+
+func TestLoginRateLimit(t *testing.T) {
+	a, c := newAuth("pw")
+	for i := range maxFailures {
+		if w := login(a, "wrong"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d = %d", i, w.Code)
 		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != c.status {
-			t.Errorf("%q: status %d, want %d", c.header, rec.Code, c.status)
-		}
-		if c.status == http.StatusOK && rec.Body.String() != "me" {
-			t.Errorf("user id = %q", rec.Body.String())
-		}
+	}
+	if w := login(a, "pw"); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("over the limit = %d", w.Code)
+	}
+	c.t = c.t.Add(failureRefill)
+	if w := login(a, "pw"); w.Code != http.StatusNoContent {
+		t.Fatalf("after refill = %d", w.Code)
 	}
 }
