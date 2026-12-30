@@ -1,3 +1,5 @@
+@use 'styles/breakpoints' as bp;
+
 :root {
   color-scheme: dark;
   --bg: #141519;
@@ -24,6 +26,8 @@ body {
     Roboto,
     sans-serif;
   font-size: 14px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 button,
@@ -87,4 +91,132 @@ a {
     url('/alphatab/font/Bravura.woff2') format('woff2'),
     url('/alphatab/font/Bravura.woff') format('woff');
   font-display: block;
+}
+
+/* Header menus (native popovers). Practice places them below their button. */
+.menu[popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 15rem;
+  max-width: calc(100vw - 1rem);
+  padding: 0.35rem;
+  flex-direction: column;
+  gap: 0.15rem;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+  box-sizing: border-box;
+
+  &:popover-open {
+    display: flex;
+  }
+
+  > button,
+  > .button {
+    text-align: left;
+    background: none;
+    border: 0;
+  }
+
+  hr {
+    width: 100%;
+    margin: 0.25rem 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  > .hint {
+    margin: 0;
+    padding: 0.3rem 0.6rem;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  > .button.disabled {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  .field {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.3rem 0.6rem;
+
+    select {
+      max-width: 12rem;
+    }
+  }
+
+  .stepper {
+    display: flex;
+    gap: 0.25rem;
+
+    button {
+      min-width: 2.4rem;
+    }
+  }
+}
+
+.show-phone {
+  display: none !important;
+}
+
+@include bp.phone {
+  .hide-phone {
+    display: none !important;
+  }
+
+  .show-phone {
+    display: revert !important;
+  }
+
+  /* Menus become bottom sheets. */
+  .menu[popover]:popover-open {
+    inset: auto 0 0 !important;
+    width: 100%;
+    max-width: none;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+
+    .field select {
+      max-width: 60vw;
+    }
+  }
+}
+
+/* Touch screens: finger-sized targets (44 px is Apple's minimum). */
+@include bp.touch {
+  button,
+  .button,
+  select,
+  input:not([type='range'], [type='checkbox'], [type='radio']) {
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+
+  button.link {
+    min-height: 0;
+    padding: 0.4rem;
+  }
+
+  input[type='range'] {
+    min-height: 32px;
+  }
+
+  input[type='checkbox'],
+  input[type='radio'] {
+    width: 1.3rem;
+    height: 1.3rem;
+  }
+
+  /* Avoid iOS zooming into focused fields (it does so below 16 px). */
+  input:not([type='range'], [type='checkbox'], [type='radio']),
+  select {
+    font-size: 16px;
+  }
 }

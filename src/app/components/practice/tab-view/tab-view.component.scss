@@ -10,6 +10,11 @@
   overflow: auto;
   padding: 1rem;
   box-sizing: border-box;
+  overscroll-behavior: contain;
+
+  @media (max-width: 767px), (max-height: 500px) {
+    padding: 0.4rem;
+  }
 }
 
 .paper {

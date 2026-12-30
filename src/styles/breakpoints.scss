@@ -1,0 +1,31 @@
+// Layout breakpoints. Phone covers portrait (narrow) and landscape (short) phones.
+@mixin phone {
+  @media (max-width: 767px), (max-height: 500px) {
+    @content;
+  }
+}
+
+@mixin phone-portrait {
+  @media (max-width: 767px) {
+    @content;
+  }
+}
+
+@mixin phone-landscape {
+  @media (max-height: 500px) {
+    @content;
+  }
+}
+
+// Tablets and small laptops: a single-row transport without the volume slider.
+@mixin narrow {
+  @media (max-width: 1100px) {
+    @content;
+  }
+}
+
+@mixin touch {
+  @media (pointer: coarse) {
+    @content;
+  }
+}

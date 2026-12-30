@@ -308,6 +308,20 @@ export class PlaybackService {
     void this.player().seek(this.player().positionNow() + deltaMs * this.player().rate());
   }
 
+  /** Seeks to an absolute position in ms of the current mode's clock (see `positionMs`). */
+  public seekTo(ms: number): void {
+    const target = Math.max(0, ms);
+    if (this.mode() === PlaybackMode.Synth) {
+      const api = this.alphaTabService.instance;
+      if (api) {
+        api.timePosition = target;
+      }
+      return;
+    }
+    this.stopCountIn();
+    void this.player().seek(target);
+  }
+
   /** To the loop start, or just before bar 1. */
   public toStart(): void {
     const timeline = this.alphaTabService.timeline();

@@ -33,10 +33,14 @@
   @if (syncService.saved()) {
     <p class="hint">Saved for this tab and playback type.</p>
   }
-  <p class="hint">
-    Choose <code>public/samples</code> once when prompted. Supported browsers can update the
-    companion JSON directly; other browsers download it for placing in that folder.
-  </p>
+  @if (alphaTabService.libraryTab() !== null) {
+    <p class="hint">This tab is in your library; timing is saved there.</p>
+  } @else {
+    <p class="hint">
+      Choose <code>public/samples</code> once when prompted. Supported browsers can update the
+      companion JSON directly; other browsers download it for placing in that folder.
+    </p>
+  }
   @if (!alphaTabService.fileName()) {
     <p class="hint">Load a tab to save timing settings.</p>
   }

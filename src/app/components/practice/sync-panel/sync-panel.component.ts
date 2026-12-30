@@ -38,7 +38,8 @@ export class SyncPanelComponent {
   protected readonly nudges = [-100, -10, 10, 100];
 
   protected readonly barInput = signal<number | null>(null);
-  protected readonly flash = signal(false);
+  /** True briefly after a successful tap (also drives the footer's TAP button). */
+  public readonly flash = signal(false);
   private flashTimer: ReturnType<typeof setTimeout> | undefined;
   protected readonly cursorBarNumber = computed(() => {
     const bar = this.syncService.cursorBar();
@@ -64,7 +65,8 @@ export class SyncPanelComponent {
     this.barInput.set(value.trim() !== '' && Number.isInteger(n) && n >= 1 ? n : null);
   }
 
-  protected pin(): void {
+  /** Also used by the footer's Pin button. */
+  public pin(): void {
     if (this.syncService.addSyncPointAtCurrent(this.barInput())) {
       this.barInput.set(null);
     }

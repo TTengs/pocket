@@ -1,15 +1,22 @@
+@use '../../../styles/breakpoints' as bp;
+
 :host {
-  display: grid;
-  grid-template-rows: auto auto auto 1fr;
+  --panel-w: 20rem;
+
+  display: flex;
+  flex-direction: column;
   height: 100vh;
+  height: 100dvh;
 }
 
 .topbar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.75rem 1.25rem;
-  padding: 0.5rem 1rem;
+  gap: 0.5rem 0.9rem;
+  padding: 0.45rem 0.9rem;
+  padding-top: max(0.45rem, env(safe-area-inset-top));
+  padding-left: max(0.9rem, env(safe-area-inset-left));
+  padding-right: max(0.9rem, env(safe-area-inset-right));
   background: var(--surface-1);
   border-bottom: 1px solid var(--border);
 }
@@ -28,70 +35,49 @@
   }
 }
 
-.group {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-
-  &.grow {
-    flex: 1;
-  }
-}
-
-.transport {
-  .play {
-    width: 2.6rem;
-    font-size: 1rem;
-  }
-
-  .play.counting {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-
-  .badge {
-    padding: 0.1rem 0.45rem;
-    border: 1px solid var(--accent);
-    border-radius: 999px;
-    color: var(--accent);
-    font-size: 0.8rem;
-    white-space: nowrap;
-  }
-
-  .time {
-    font-variant-numeric: tabular-nums;
-    color: var(--muted);
-    min-width: 6.5rem;
-  }
-
-  .volume {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-
-    input {
-      width: 6rem;
-      accent-color: var(--accent);
-    }
-  }
-}
-
-.nowplaying {
+.np {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.3rem 1rem;
+  min-width: 0;
   font-size: 0.85rem;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
 
   img {
-    border-radius: 2px;
+    flex: none;
+    border-radius: 3px;
   }
+}
+
+.np-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .muted {
   color: var(--muted);
+}
+
+.spotify,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.spotify:empty {
+  display: none;
+}
+
+.actions button {
+  white-space: nowrap;
+}
+
+button.active {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .error {
@@ -103,24 +89,11 @@
 
 .content {
   position: relative;
-  display: grid;
-  grid-template-columns: 1fr 18rem;
+  flex: 1;
   min-height: 0;
-}
-
-.drum-key {
-  position: absolute;
-  top: 0.75rem;
-  right: calc(18rem + 1.5rem);
-  width: 17rem;
-  max-height: calc(100% - 1.5rem);
-  z-index: 10;
-}
-
-button.active {
-  white-space: nowrap;
-  border-color: var(--accent);
-  color: var(--accent);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow: hidden;
 }
 
 .tab {
@@ -128,8 +101,223 @@ button.active {
 }
 
 .panel {
+  display: flex;
+  flex-direction: column;
+  width: var(--panel-w);
   min-height: 0;
-  overflow: auto;
   background: var(--surface-1);
   border-left: 1px solid var(--border);
+  transition:
+    margin-right 0.2s ease,
+    visibility 0.2s;
+}
+
+// Collapsed: slid out to the right but still mounted and full size (the YouTube player needs it).
+.collapsed .panel {
+  margin-right: calc(-1 * var(--panel-w));
+  visibility: hidden;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.grabber {
+  display: none;
+}
+
+.ptabs {
+  flex: 1;
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+
+  button {
+    border-radius: 0;
+
+    & + button {
+      border-left: none;
+    }
+
+    &:first-child {
+      border-radius: 6px 0 0 6px;
+    }
+
+    &:last-child {
+      border-radius: 0 6px 6px 0;
+    }
+
+    &.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #111;
+      font-weight: 600;
+    }
+  }
+}
+
+.panes {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+// Inactive panes are hidden, not removed, so the YouTube player keeps playing.
+.pane {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  border: 0;
+
+  &.active {
+    visibility: visible;
+  }
+}
+
+.drum-key {
+  position: absolute;
+  top: 0.75rem;
+  right: calc(var(--panel-w) + 0.75rem);
+  width: 17rem;
+  max-height: calc(100% - 1.5rem);
+  z-index: 10;
+}
+
+.collapsed .drum-key {
+  right: 0.75rem;
+}
+
+.sync-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-left: 0.75rem;
+  border-left: 1px solid var(--border);
+
+  .tap {
+    min-width: 5.5rem;
+    min-height: 2.6rem;
+    font-weight: 700;
+    border: 2px dashed var(--accent);
+    color: var(--accent);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: background-color 0.12s ease-out;
+
+    &.flash {
+      background: var(--accent);
+      color: #111;
+      transition: none;
+    }
+  }
+}
+
+.sheet-toggle {
+  min-width: 2.6rem;
+  font-size: 1.2rem;
+}
+
+@include bp.narrow {
+  .actions .label {
+    display: none;
+  }
+}
+
+@include bp.phone {
+  .brand .name {
+    display: none;
+  }
+
+  .content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  // The side panel becomes a bottom sheet above the transport.
+  .panel,
+  .collapsed .panel {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 20;
+    width: auto;
+    height: min(60%, calc(100% - 2rem));
+    margin: 0;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -10px 30px rgb(0 0 0 / 50%);
+    transform: translateY(105%);
+    visibility: hidden;
+    transition:
+      transform 0.22s ease,
+      visibility 0.22s;
+  }
+
+  .sheet-open .panel {
+    transform: none;
+    visibility: visible;
+  }
+
+  .panel-head {
+    flex-wrap: wrap;
+    padding-top: 0;
+  }
+
+  .grabber {
+    display: block;
+    flex: 0 0 100%;
+    height: 5px;
+    margin: 6px 0 2px;
+    background: linear-gradient(var(--surface-3), var(--surface-3)) center / 40px 5px no-repeat;
+  }
+
+  .drum-key,
+  .collapsed .drum-key {
+    inset: auto 0 0;
+    z-index: 25;
+    width: auto;
+    max-height: 70%;
+    border-radius: 14px 14px 0 0;
+  }
+}
+
+@include bp.phone-portrait {
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  .spotify {
+    order: 10;
+    flex-basis: 100%;
+
+    > * {
+      flex: 1;
+    }
+  }
+
+  .np .muted {
+    display: none;
+  }
+
+  .sync-actions {
+    order: 5;
+    flex-basis: 100%;
+    padding: 0;
+    border: 0;
+
+    button {
+      flex: 1;
+    }
+  }
+}
+
+@include bp.phone-landscape {
+  .topbar {
+    padding-top: max(0.2rem, env(safe-area-inset-top));
+    padding-bottom: 0.2rem;
+  }
 }
