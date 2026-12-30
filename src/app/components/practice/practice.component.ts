@@ -110,7 +110,7 @@ export default class PracticeComponent {
 
   /** Places a header menu below its button (phones show it as a bottom sheet via CSS). */
   protected placeMenu(event: Event, anchor: HTMLElement): void {
-    if ((event as ToggleEvent).newState !== 'open') {
+    if ((event as ToggleEvent).newState === 'closed') {
       return;
     }
     const menu = event.target as HTMLElement;
