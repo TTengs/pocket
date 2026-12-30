@@ -19,10 +19,9 @@ const (
 	MaxTimingBytes = 1 << 20
 )
 
-// Handler returns the API routes. Everything except /api/health requires an allowed Spotify user.
-func Handler(s *store.Store, verifier *auth.Verifier) http.Handler {
+// Handler returns the API routes. The tab routes require a library login (see auth).
+func Handler(s *store.Store, a *auth.Auth) http.Handler {
 	private := http.NewServeMux()
-	private.HandleFunc("GET /api/session", session)
 	private.HandleFunc("GET /api/tabs", listTabs(s))
 	private.HandleFunc("GET /api/tabs/{name}", getTab(s))
 	private.HandleFunc("PUT /api/tabs/{name}", putTab(s))
@@ -35,8 +34,12 @@ func Handler(s *store.Store, verifier *auth.Verifier) http.Handler {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, "ok\n")
 	})
-	mux.Handle("/api/", verifier.Middleware(private))
-	return noStore(mux)
+	mux.HandleFunc("GET /api/session", a.Session)
+	mux.HandleFunc("POST /api/login", a.Login)
+	mux.HandleFunc("POST /api/logout", a.Logout)
+	mux.Handle("/api/", a.Middleware(private))
+	// Rejects cross-site PUT/POST/DELETE (CSRF); the session cookie is also SameSite=Strict.
+	return noStore(http.NewCrossOriginProtection().Handler(mux))
 }
 
 func noStore(next http.Handler) http.Handler {
@@ -44,10 +47,6 @@ func noStore(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
-}
-
-func session(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"userId": auth.UserID(r.Context())})
 }
 
 func listTabs(s *store.Store) http.HandlerFunc {

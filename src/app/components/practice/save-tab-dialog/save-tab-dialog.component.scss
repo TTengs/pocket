@@ -1,0 +1,57 @@
+dialog {
+  width: min(24rem, calc(100vw - 2rem));
+  padding: 1rem;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 50%);
+  }
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+
+  input {
+    font-size: 1rem;
+  }
+}
+
+p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+
+  strong {
+    color: var(--text);
+  }
+
+  &.error {
+    color: var(--danger);
+  }
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

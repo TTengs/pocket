@@ -310,11 +310,45 @@ export class SyncService {
     if (!file) {
       return false;
     }
-    const playbackType = this.playbackType();
     const timingFile = await this.tryReadTabTimingFile(file);
     if (!timingFile) {
       return false;
     }
+    const videoId = this.applyCurrentSettings(timingFile);
+    if (!(await this.tryWriteTabTimingFile(file, timingFile))) {
+      return false;
+    }
+    if (videoId) {
+      this.savedVideoId.set(videoId);
+    }
+    this.saved.set(true);
+    return true;
+  }
+
+  /**
+   * The loaded tab's timing file with the current (maybe unsaved) settings of this playback mode,
+   * for saving the tab to the library. Null when there's no timing at all or it can't be read.
+   */
+  public async currentTimingFile(): Promise<TabTimingFile | null> {
+    const file = this.alphaTabService.fileName();
+    const timingFile = file ? await this.tryReadTabTimingFile(file) : null;
+    if (!timingFile) {
+      return null;
+    }
+    const changed =
+      this.syncPoints().length > 0 ||
+      this.bpmOverride() !== null ||
+      this.startOffsetMs() !== 0 ||
+      this.latencyMs() !== 0;
+    if (changed) {
+      this.applyCurrentSettings(timingFile);
+    }
+    return Object.keys(timingFile).length > 0 ? timingFile : null;
+  }
+
+  /** Puts the current settings into the timing file; returns the YouTube video id it saved. */
+  private applyCurrentSettings(timingFile: TabTimingFile): string | undefined {
+    const playbackType = this.playbackType();
     const settings: TabTimingSettings = {
       bpmOverride: this.bpmOverride(),
       startOffsetMs: this.startOffsetMs(),
@@ -329,14 +363,7 @@ export class SyncService {
       settings.videoId = videoId;
     }
     timingFile[playbackType] = settings;
-    if (!(await this.tryWriteTabTimingFile(file, timingFile))) {
-      return false;
-    }
-    if (videoId) {
-      this.savedVideoId.set(videoId);
-    }
-    this.saved.set(true);
-    return true;
+    return videoId;
   }
 
   /** Saves the loaded YouTube video to the tab's timing file, keeping the saved YouTube timing. */

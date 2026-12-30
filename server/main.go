@@ -4,7 +4,7 @@
 //
 //	PORT                      port to listen on (default 8080)
 //	DATA_DIR                  where tabs are stored (default ./data); mount a volume here
-//	ALLOWED_SPOTIFY_USER_IDS  comma-separated Spotify user ids that may use the API
+//	POCKET_PASSWORD           password for the tab library (the library is disabled without it)
 //	STATIC_DIR                serve the web app from this directory instead of the embedded build
 package main
 
@@ -18,7 +18,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 
@@ -48,9 +47,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	verifier := auth.NewVerifier(strings.Split(os.Getenv("ALLOWED_SPOTIFY_USER_IDS"), ","))
-	if verifier.AllowedCount() == 0 {
-		slog.Warn("ALLOWED_SPOTIFY_USER_IDS is empty; the API refuses every user")
+	library := auth.New(os.Getenv("POCKET_PASSWORD"))
+	if !library.Enabled() {
+		slog.Warn("POCKET_PASSWORD is empty; the tab library is disabled")
 	}
 
 	static, err := staticFS()
@@ -59,7 +58,7 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api.Handler(tabs, verifier))
+	mux.Handle("/api/", api.Handler(tabs, library))
 	mux.Handle("/", web.Handler(static))
 
 	srv := &http.Server{

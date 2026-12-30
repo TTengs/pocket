@@ -35,3 +35,24 @@ export function isValidLibraryName(name: string): boolean {
     !/[/\\:\u0000-\u001f\u007f]/.test(name)
   );
 }
+
+export interface ArtistSong {
+  artist: string;
+  song: string;
+}
+
+/** Splits a file name in the library's `Artist - Song` style; null when it doesn't look like one. */
+export function parseArtistSong(fileName: string): ArtistSong | null {
+  const base = fileName.replace(TAB_EXT, '').trim();
+  const match = /^(.+?)\s+[-–—]\s+(.+)$/.exec(base);
+  if (!match) {
+    return null;
+  }
+  const [artist, song] = [match[1].trim(), match[2].trim()];
+  return artist && song ? { artist, song } : null;
+}
+
+/** The library name of a tab: `Artist - Song`. */
+export function libraryTabName({ artist, song }: ArtistSong): string {
+  return `${artist.trim()} - ${song.trim()}`;
+}
