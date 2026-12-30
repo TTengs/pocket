@@ -93,7 +93,24 @@ a {
   font-display: block;
 }
 
-/* Header menus (native popovers). Practice places them below their button. */
+/*
+ * Header menus (native popovers). Practice places them below their button.
+ * Where popovers are polyfilled (iOS < 17) an open menu has the `.\:popover-open` class instead.
+ * It needs its own rules: browsers drop any rule that mentions the unknown `:popover-open`.
+ */
+@mixin phone-menu-sheet {
+  inset: auto 0 0 !important;
+  width: 100%;
+  max-width: none;
+  border-radius: 14px 14px 0 0;
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+
+  .field select,
+  .field input {
+    max-width: 60vw;
+  }
+}
+
 .menu[popover] {
   position: fixed;
   inset: auto;
@@ -111,6 +128,10 @@ a {
   box-sizing: border-box;
 
   &:popover-open {
+    display: flex;
+  }
+
+  &.\:popover-open {
     display: flex;
   }
 
@@ -185,16 +206,11 @@ a {
 
   /* Menus become bottom sheets. */
   .menu[popover]:popover-open {
-    inset: auto 0 0 !important;
-    width: 100%;
-    max-width: none;
-    border-radius: 14px 14px 0 0;
-    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+    @include phone-menu-sheet;
+  }
 
-    .field select,
-    .field input {
-      max-width: 60vw;
-    }
+  .menu[popover].\:popover-open {
+    @include phone-menu-sheet;
   }
 }
 
