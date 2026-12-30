@@ -11,6 +11,7 @@ follows the playback position, like Songsterr.
 ## Requirements
 
 - **Node.js 24** (e.g. via nvm: `nvm install 24 && nvm use 24`).
+- **Go 1.24+**, only for the [tab library server](#tab-library-server).
 - **Google Chrome**. The Spotify Web Playback SDK needs a desktop browser with EME/Widevine.
 - **Spotify Premium**. The Web Playback SDK only works for Premium accounts. (Not needed if you
   only use YouTube as the source.)
@@ -40,6 +41,65 @@ Other scripts:
 npm test         # unit tests (Vitest) for the timing/sync model
 npm run build    # production build into dist/pocket
 ```
+
+## Tab library server
+
+[`server/`](server) is a small Go server (standard library only). It serves the built app and a
+private **tab library**: Guitar Pro files and their timing, so _Save timing_ on the iPad is a `PUT`
+that every device sees. Library requests carry your Spotify access token, and the server only lets
+in the Spotify accounts listed in `ALLOWED_SPOTIFY_USER_IDS`. Without a login (or without the
+server) Pocket works as before with local files.
+
+The tab menu shows _Library_ and _Upload to library…_ when you are allowed. Upload Guitar Pro files
+together with their timing files: `Song.json` (as in `public/samples`) and `Song.gp.json` (as saved
+for local files) are both stored as the timing of `Song`.
+
+| Variable                   | Default          | Meaning                                                      |
+| -------------------------- | ---------------- | ------------------------------------------------------------ |
+| `PORT`                     | `8080`           | HTTP port                                                    |
+| `DATA_DIR`                 | `data`           | Where tabs and timing are stored (`DATA_DIR/tabs`)           |
+| `ALLOWED_SPOTIFY_USER_IDS` | (nobody)         | Comma-separated Spotify user IDs allowed to use the library  |
+| `STATIC_DIR`               | (embedded build) | Serve the app from this folder instead of the embedded build |
+
+API (everything except `/api/health` needs `Authorization: Bearer <Spotify access token>`):
+`GET /api/health`, `GET /api/session`, `GET /api/tabs`, `GET|PUT|DELETE /api/tabs/{name}`,
+`GET|PUT /api/tabs/{name}/timing`.
+
+Run it locally next to `npm start` (which proxies `/api` to port 8080, see
+[`proxy.conf.json`](proxy.conf.json)):
+
+```bash
+cd server
+ALLOWED_SPOTIFY_USER_IDS=<your Spotify user ID> go run .
+go test ./...
+```
+
+Your Spotify user ID is the last part of your profile link (_Share → Copy link to profile_:
+`https://open.spotify.com/user/<id>`).
+
+## Deploy to Railway
+
+The [`Dockerfile`](Dockerfile) builds the app, embeds it in the Go binary and runs it as one small
+container; [`railway.toml`](railway.toml) tells Railway to use it.
+
+1. Create a Railway project from this GitHub repository.
+2. Add a **volume** to the service, mounted at **`/data`** (the image sets `DATA_DIR=/data`).
+3. Set the variable `ALLOWED_SPOTIFY_USER_IDS` to your Spotify user ID.
+4. Under _Networking_, generate a domain (e.g. `pocket-production.up.railway.app`).
+5. Add `https://<your-domain>/callback` as an extra redirect URI on the Spotify dashboard. Pocket
+   uses its own origin's `/callback` everywhere except `localhost`/`127.0.0.1`.
+6. Open the site, log in with Spotify and use _Upload to library…_ for your tabs.
+
+The image leaves out `public/samples`, so the deployed site has no public tabs: they are only
+reachable through the library. (They are still in this repository, which is public.)
+
+Pocket is also a plain static site: without the server, any static host works (build command
+`npm run build`, output directory `dist/pocket/browser`, served at the root of a domain;
+[`public/_redirects`](public/_redirects) covers Netlify and Cloudflare Pages). The library is then
+unavailable and _Samples…_ tabs are publicly downloadable.
+
+On iPadOS (and iOS) the Spotify Web Playback SDK doesn't work, because every browser there uses
+WebKit, which has no Widevine. Use YouTube or Synth there. _Save timing_ falls back to a download.
 
 ## Usage
 
@@ -119,7 +179,8 @@ Timing settings (BPM override, start offset, bar sync points and latency) are ke
 playback type (Spotify, YouTube or synth) in a companion JSON file next to the tab, e.g.
 `public/samples/Radiohead - Karma Police.json`. The YouTube entry also holds the video
 (`videoId`). Press _Save timing for …_ in the sync panel to write it: the first time, choose the `public/samples` folder (browsers without the File System
-Access API download the file instead, for you to place there). Volume, the chosen source and the
+Access API download the file instead, for you to place there). Tabs opened from the library save
+their timing to the library instead. Volume, the chosen source and the
 practice settings (speed, count-in, metronome, mute drums) are saved globally in `localStorage`. B, T and Z only work with a recording (Spotify or
 YouTube), not in synth mode.
 

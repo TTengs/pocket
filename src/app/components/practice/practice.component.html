@@ -1,50 +1,27 @@
 <header class="topbar">
-  <div class="brand"><img src="logo.svg" alt="" width="26" height="26" />Pocket</div>
-
-  <div class="group">
-    <label class="file button" title="Open a Guitar Pro file">
-      Open tab…
-      <input
-        type="file"
-        accept=".gp,.gp3,.gp4,.gp5,.gpx,.gp7,.gp8"
-        (change)="onFilePicked($event)"
-        hidden
-      />
-    </label>
-    <select
-      aria-label="Sample tabs"
-      (change)="onSamplePicked($event)"
-      [disabled]="!alphaTabService.ready()"
-    >
-      <option value="">Samples…</option>
-      @for (s of alphaTabService.samples(); track s.url) {
-        <option [value]="s.url">{{ s.name }}</option>
-      }
-    </select>
-    @if (alphaTabService.tracks().length) {
-      <select
-        aria-label="Track"
-        [value]="alphaTabService.selectedTrack()"
-        (change)="onTrackPicked($event)"
-      >
-        @for (t of alphaTabService.tracks(); track t.index) {
-          <option [value]="t.index" [selected]="t.index === alphaTabService.selectedTrack()">
-            {{ t.isPercussion ? '🥁 ' : '' }}{{ t.name }}
-          </option>
-        }
-      </select>
-    }
-    <button
-      type="button"
-      title="Drum key: what the symbols mean (K)"
-      [class.active]="showDrumKey()"
-      (click)="showDrumKey.set(!showDrumKey())"
-    >
-      🥁 Key
-    </button>
+  <div class="brand">
+    <img src="logo.svg" alt="" width="26" height="26" /><span class="name">Pocket</span>
   </div>
 
-  <div class="group grow">
+  <div class="np">
+    @if (player()?.track(); as t) {
+      @if (t.imageUrl) {
+        <img [src]="t.imageUrl" alt="" width="28" height="28" />
+      }
+      <span class="np-text" [title]="t.name + ' · ' + t.artists">
+        <strong>{{ t.name }}</strong> · {{ t.artists }}
+        @if (alphaTabService.title()) {
+          <span class="muted">↔ {{ alphaTabService.title() }}</span>
+        }
+      </span>
+    } @else if (alphaTabService.title()) {
+      <span class="np-text"
+        ><strong>{{ alphaTabService.title() }}</strong></span
+      >
+    }
+  </div>
+
+  <div class="spotify">
     @if (playbackService.mode() === PlaybackMode.YouTube) {
       <!-- The video is picked in the YouTube panel. -->
     } @else if (!spotifyAuthService.isLoggedIn()) {
@@ -69,105 +46,273 @@
     }
   </div>
 
-  @if (showTransport()) {
-    <div class="group transport">
-      <button
-        type="button"
-        [title]="playbackService.loop() ? 'Back to the loop start' : 'Back to the start'"
-        (click)="playbackService.toStart()"
-        [disabled]="!playbackService.canPlay()"
-      >
-        ⏮
-      </button>
-      <button
-        type="button"
-        title="Back 5 s"
-        (click)="playbackService.seekBy(-5000)"
-        [disabled]="!playbackService.canPlay()"
-      >
-        −5s
-      </button>
-      <button
-        type="button"
-        class="play"
-        [class.counting]="playbackService.countingIn()"
-        [title]="playbackService.playing() ? 'Pause' : 'Play'"
-        (click)="playbackService.togglePlay()"
-        [disabled]="!playbackService.canPlay()"
-      >
-        {{ playbackService.playing() ? '❚❚' : '▶' }}
-      </button>
-      <button
-        type="button"
-        title="Forward 5 s"
-        (click)="playbackService.seekBy(5000)"
-        [disabled]="!playbackService.canPlay()"
-      >
-        +5s
-      </button>
-      <span class="time">{{ position() }} / {{ duration() }}</span>
-      @if (playbackService.mode() === PlaybackMode.Synth) {
-        <span class="badge" title="alphaTab's synthesizer plays the tab">
-          Synth {{ playbackService.speed() * 100 | number: '1.0-0' }}%
-        </span>
-      } @else if (playbackService.mode() === PlaybackMode.YouTube) {
-        <span class="badge" title="YouTube playback speed">
-          YouTube {{ mediaSourceService.player().rate() * 100 | number: '1.0-0' }}%
-        </span>
-      }
-      @if (playbackService.loopBars(); as bars) {
-        <span class="badge" title="Looping (L or Clear to end)">
-          ⟲ {{ bars.from }}{{ bars.from === bars.to ? '' : '–' + bars.to }}
-        </span>
-      }
-      <label class="volume" title="Volume">
-        <span aria-hidden="true">{{ volumePercent() === 0 ? '🔇' : '🔊' }}</span>
-        <input
-          type="range"
-          min="0"
-          max="100"
-          step="1"
-          aria-label="Volume"
-          [value]="volumePercent()"
-          (input)="onVolume($any($event.target).value)"
-        />
-      </label>
-    </div>
-  }
-
-  @if (spotifyAuthService.isLoggedIn()) {
-    <button type="button" class="link" (click)="logout()">Log out</button>
-  }
+  <div class="actions">
+    <button #tabButton type="button" popovertarget="tab-menu" title="Open a tab, pick a track">
+      Tab ▾
+    </button>
+    <button
+      type="button"
+      title="Drum key: what the symbols mean (K)"
+      [class.active]="showDrumKey()"
+      (click)="showDrumKey.set(!showDrumKey())"
+    >
+      🥁<span class="label"> Key</span>
+    </button>
+    <button
+      type="button"
+      class="hide-phone"
+      [title]="panelCollapsed() ? 'Show the side panel' : 'Hide the side panel'"
+      [attr.aria-pressed]="!panelCollapsed()"
+      [class.active]="!panelCollapsed()"
+      (click)="panelCollapsed.set(!panelCollapsed())"
+    >
+      ▥<span class="label"> Panel</span>
+    </button>
+    <button #moreButton type="button" popovertarget="more-menu" title="More" aria-label="More">
+      ⋯
+    </button>
+  </div>
 </header>
 
-@if (player()?.track(); as t) {
-  <div class="nowplaying">
-    @if (t.imageUrl) {
-      <img [src]="t.imageUrl" alt="" width="24" height="24" />
+<div #tabMenu id="tab-menu" class="menu" popover (beforetoggle)="placeMenu($event, tabButton)">
+  <label class="file button" title="Open a Guitar Pro file">
+    📂 Open tab…
+    <input type="file" [accept]="tabAccept" (change)="onFilePicked($event, tabMenu)" hidden />
+  </label>
+  @if (alphaTabService.samples().length) {
+    <hr />
+    <label class="field">
+      <span>Sample</span>
+      <select
+        aria-label="Sample tabs"
+        (change)="onSamplePicked($event, tabMenu)"
+        [disabled]="!alphaTabService.ready()"
+      >
+        <option value="">Samples…</option>
+        @for (s of alphaTabService.samples(); track s.url) {
+          <option [value]="s.url">{{ s.name }}</option>
+        }
+      </select>
+    </label>
+  }
+  @switch (libraryService.status()) {
+    @case ('ready') {
+      <hr />
+      <label class="field">
+        <span>Library{{ libraryService.busy() ? ' …' : '' }}</span>
+        <select
+          aria-label="Library tabs"
+          (change)="onLibraryPicked($event, tabMenu)"
+          [disabled]="!alphaTabService.ready() || libraryService.busy()"
+        >
+          <option value="">
+            {{ libraryService.tabs().length ? 'Your tabs…' : 'No tabs yet' }}
+          </option>
+          @for (t of libraryService.tabs(); track t.name) {
+            <option [value]="t.name">{{ t.name }}{{ t.hasTiming ? '' : ' (no timing)' }}</option>
+          }
+        </select>
+      </label>
+      <label
+        class="file button"
+        title="Upload Guitar Pro files and their timing files (Song.gp + Song.json)"
+        [class.disabled]="libraryService.busy()"
+      >
+        ⬆ Upload to library…
+        <input
+          type="file"
+          multiple
+          [accept]="libraryAccept"
+          [disabled]="libraryService.busy()"
+          (change)="onLibraryUpload($event, tabMenu)"
+          hidden
+        />
+      </label>
     }
-    <span
-      ><strong>{{ t.name }}</strong> · {{ t.artists }}</span
-    >
-    @if (alphaTabService.title()) {
-      <span class="muted">↔ {{ alphaTabService.title() }}</span>
+    @case ('forbidden') {
+      <hr />
+      <p class="hint">This Spotify account has no access to the tab library.</p>
     }
-  </div>
-}
+  }
+  @if (alphaTabService.tracks().length) {
+    <label class="field">
+      <span>Track</span>
+      <select
+        aria-label="Track"
+        [value]="alphaTabService.selectedTrack()"
+        (change)="onTrackPicked($event)"
+      >
+        @for (t of alphaTabService.tracks(); track t.index) {
+          <option [value]="t.index" [selected]="t.index === alphaTabService.selectedTrack()">
+            {{ t.isPercussion ? '🥁 ' : '' }}{{ t.name }}
+          </option>
+        }
+      </select>
+    </label>
+  }
+</div>
 
-@if (player()?.error() || alphaTabService.error(); as err) {
+<div id="more-menu" class="menu" popover (beforetoggle)="placeMenu($event, moreButton)">
+  <div class="field">
+    <span>Tab size</span>
+    <div class="stepper">
+      <button
+        type="button"
+        aria-label="Smaller"
+        [disabled]="alphaTabService.zoom() <= minZoom"
+        (click)="alphaTabService.setZoom(alphaTabService.zoom() - 0.1)"
+      >
+        −
+      </button>
+      <button type="button" title="Reset" (click)="alphaTabService.setZoom(1)">
+        {{ (alphaTabService.zoom() * 100).toFixed(0) }}%
+      </button>
+      <button
+        type="button"
+        aria-label="Larger"
+        [disabled]="alphaTabService.zoom() >= maxZoom"
+        (click)="alphaTabService.setZoom(alphaTabService.zoom() + 0.1)"
+      >
+        +
+      </button>
+    </div>
+  </div>
+  <label class="field">
+    <span>{{ volumePercent() === 0 ? '🔇' : '🔊' }} Volume</span>
+    <input
+      type="range"
+      min="0"
+      max="100"
+      step="1"
+      aria-label="Volume"
+      [value]="volumePercent()"
+      (input)="onVolume($any($event.target).value)"
+    />
+  </label>
+  @if (spotifyAuthService.isLoggedIn()) {
+    <hr />
+    <button type="button" (click)="logout()">Log out of Spotify</button>
+  }
+</div>
+
+@if (player()?.error() || alphaTabService.error() || libraryService.error(); as err) {
   <div class="error" role="alert">{{ err }}</div>
 }
 
-<main class="content">
+<main
+  class="content"
+  [class.collapsed]="panelCollapsed()"
+  [class.sheet-open]="sheetOpen()"
+  [class.key-open]="showDrumKey()"
+>
   <app-tab-view class="tab" />
   @if (showDrumKey()) {
     <app-drum-key-panel class="drum-key" (closed)="showDrumKey.set(false)" />
   }
-  <aside class="panel">
-    <app-practice-panel />
-    @if (playbackService.mode() === PlaybackMode.YouTube) {
-      <app-youtube-panel />
-    }
-    <app-sync-panel />
+  <aside class="panel" aria-label="Settings">
+    <div class="panel-head">
+      <span class="grabber" aria-hidden="true"></span>
+      <div class="ptabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          [class.active]="activePane() === 'practice'"
+          [attr.aria-selected]="activePane() === 'practice'"
+          (click)="pane.set('practice')"
+        >
+          Practice
+        </button>
+        @if (playbackService.mode() === PlaybackMode.YouTube) {
+          <button
+            type="button"
+            role="tab"
+            [class.active]="activePane() === 'youtube'"
+            [attr.aria-selected]="activePane() === 'youtube'"
+            (click)="pane.set('youtube')"
+          >
+            YouTube
+          </button>
+        }
+        <button
+          type="button"
+          role="tab"
+          [class.active]="activePane() === 'sync'"
+          [attr.aria-selected]="activePane() === 'sync'"
+          (click)="pane.set('sync')"
+        >
+          Sync
+        </button>
+      </div>
+      <button
+        type="button"
+        class="close show-phone"
+        aria-label="Close"
+        (click)="sheetOpen.set(false)"
+      >
+        ✕
+      </button>
+    </div>
+    <!-- Panes stay mounted: removing the YouTube panel would destroy the player. -->
+    <div class="panes">
+      <app-practice-panel
+        class="pane"
+        role="tabpanel"
+        [class.active]="activePane() === 'practice'"
+      />
+      @if (playbackService.mode() === PlaybackMode.YouTube) {
+        <app-youtube-panel
+          class="pane"
+          role="tabpanel"
+          [class.active]="activePane() === 'youtube'"
+        />
+      }
+      <app-sync-panel class="pane" role="tabpanel" [class.active]="activePane() === 'sync'" />
+    </div>
   </aside>
 </main>
+
+<app-transport (openPractice)="openPane('practice')">
+  @if (playbackService.externalMode() && activePane() === 'sync') {
+    <div class="sync-actions">
+      <button
+        type="button"
+        class="tap"
+        [class.flash]="syncPanel()?.flash()"
+        [disabled]="!canTap()"
+        (pointerdown)="onTapPointer($event)"
+        (click)="onTapClick($event)"
+        title="Tap the first beat of every bar while the song plays (T)"
+      >
+        TAP
+      </button>
+      <button
+        type="button"
+        [disabled]="!canPin()"
+        (click)="syncPanel()?.pin()"
+        title="Pin the bar nearest the cursor to the current position (B)"
+      >
+        📌<span class="label"> Pin</span>
+      </button>
+      <button
+        type="button"
+        [disabled]="!syncService.canUndoTap()"
+        (click)="syncService.undoTap()"
+        title="Undo the last tap (Z)"
+        aria-label="Undo the last tap"
+      >
+        ↶
+      </button>
+    </div>
+  }
+  <button
+    type="button"
+    class="sheet-toggle show-phone"
+    [class.active]="sheetOpen()"
+    [attr.aria-expanded]="sheetOpen()"
+    title="Settings"
+    aria-label="Settings"
+    (click)="sheetOpen.set(!sheetOpen())"
+  >
+    ≡
+  </button>
+</app-transport>

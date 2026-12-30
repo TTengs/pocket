@@ -1,0 +1,122 @@
+@use '../../../../styles/breakpoints' as bp;
+
+:host {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.5rem 0.9rem;
+  padding-left: max(0.9rem, env(safe-area-inset-left));
+  padding-right: max(0.9rem, env(safe-area-inset-right));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  background: var(--surface-1);
+  border-top: 1px solid var(--border);
+}
+
+.controls,
+.chips,
+.volume {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.controls {
+  button {
+    min-width: 2.6rem;
+  }
+
+  .play {
+    width: 3.4rem;
+    height: 3.4rem;
+    border-radius: 50%;
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #111;
+    font-size: 1.2rem;
+
+    &:hover:not(:disabled) {
+      background: #ff9440;
+    }
+
+    &.counting {
+      background: var(--surface-2);
+      color: var(--accent);
+    }
+  }
+}
+
+.seek {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 8rem;
+
+  input {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.chip {
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  color: var(--accent);
+  background: none;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.volume input {
+  width: 5rem;
+}
+
+@include bp.narrow {
+  .volume {
+    display: none;
+  }
+}
+
+// Phone portrait: the seek row on top, buttons below.
+@include bp.phone-portrait {
+  :host {
+    flex-wrap: wrap;
+    gap: 0.4rem 0.5rem;
+  }
+
+  .seek {
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  .controls {
+    flex: 1;
+  }
+}
+
+// Phone landscape: one compact row.
+@include bp.phone-landscape {
+  :host {
+    flex-wrap: nowrap;
+    padding-top: 0.3rem;
+    padding-bottom: max(0.3rem, env(safe-area-inset-bottom));
+  }
+
+  .seek {
+    order: 0;
+    flex-basis: auto;
+  }
+
+  .controls .play {
+    width: 2.8rem;
+    height: 2.8rem;
+  }
+}

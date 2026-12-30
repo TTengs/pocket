@@ -4,8 +4,9 @@ import { SpotifyAuthService } from '../../services/spotify-auth.service';
 import { RouteNavigationService } from '../../services/route-navigation.service';
 
 /**
- * Landing page for the Spotify OAuth redirect. Spotify redirects to http://127.0.0.1:4200/callback,
- * which index.html forwards to http://localhost:4200/callback, where the login was started.
+ * Landing page for the Spotify OAuth redirect. Locally Spotify redirects to
+ * http://127.0.0.1:4200/callback, which index.html forwards to http://localhost:4200/callback,
+ * where the login was started. When hosted it redirects to the site's own /callback.
  */
 @Component({
   selector: 'app-callback',

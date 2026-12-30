@@ -1,0 +1,13 @@
+.git
+.angular
+.vscode
+node_modules
+dist
+coverage
+public/samples
+server/web/*
+!server/web/.gitkeep
+server/data
+server/pocket
+Dockerfile
+.dockerignore

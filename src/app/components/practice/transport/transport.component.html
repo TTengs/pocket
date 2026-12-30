@@ -1,0 +1,103 @@
+<div class="controls">
+  <button
+    type="button"
+    [title]="playbackService.loop() ? 'Back to the loop start (Home)' : 'Back to the start (Home)'"
+    aria-label="Back to the start"
+    (click)="playbackService.toStart()"
+    [disabled]="!playbackService.canPlay()"
+  >
+    ⏮
+  </button>
+  <button
+    type="button"
+    class="skip"
+    title="Back 5 s (←)"
+    (click)="playbackService.seekBy(-5000)"
+    [disabled]="!playbackService.canPlay()"
+  >
+    −5
+  </button>
+  <button
+    type="button"
+    class="play"
+    [class.counting]="playbackService.countingIn()"
+    [title]="playbackService.playing() ? 'Pause (Space)' : 'Play (Space)'"
+    [attr.aria-label]="playbackService.playing() ? 'Pause' : 'Play'"
+    (click)="playbackService.togglePlay()"
+    [disabled]="!playbackService.canPlay()"
+  >
+    {{ playbackService.playing() ? '❚❚' : '▶' }}
+  </button>
+  <button
+    type="button"
+    class="skip"
+    title="Forward 5 s (→)"
+    (click)="playbackService.seekBy(5000)"
+    [disabled]="!playbackService.canPlay()"
+  >
+    +5
+  </button>
+</div>
+
+<div class="seek">
+  <span class="time">{{ position() }}</span>
+  <input
+    type="range"
+    min="0"
+    step="1000"
+    aria-label="Position"
+    [max]="durationMs()"
+    [value]="positionMs()"
+    [disabled]="!playbackService.canPlay() || !durationMs()"
+    (input)="onScrub($any($event.target).value)"
+    (change)="onSeek($any($event.target).value)"
+  />
+  <span class="time">{{ duration() }}</span>
+</div>
+
+<div class="chips">
+  @if (playbackService.loopBars(); as bars) {
+    <button
+      type="button"
+      class="chip"
+      title="Looping (L to end). Click for loop settings."
+      (click)="openPractice.emit()"
+    >
+      ⟲ {{ bars.from }}{{ bars.from === bars.to ? '' : '–' + bars.to }}
+    </button>
+  }
+  @if (playbackService.mode() === PlaybackMode.Synth) {
+    <button
+      type="button"
+      class="chip"
+      title="alphaTab's synthesizer plays the tab. Click for speed settings."
+      (click)="openPractice.emit()"
+    >
+      Synth {{ playbackService.speed() * 100 | number: '1.0-0' }}%
+    </button>
+  } @else if (playbackService.mode() === PlaybackMode.YouTube) {
+    <button
+      type="button"
+      class="chip"
+      title="YouTube playback speed. Click for speed settings."
+      (click)="openPractice.emit()"
+    >
+      {{ mediaSourceService.player().rate() * 100 | number: '1.0-0' }}%
+    </button>
+  }
+</div>
+
+<label class="volume" title="Volume">
+  <span aria-hidden="true">{{ volumePercent() === 0 ? '🔇' : '🔊' }}</span>
+  <input
+    type="range"
+    min="0"
+    max="100"
+    step="1"
+    aria-label="Volume"
+    [value]="volumePercent()"
+    (input)="onVolume($any($event.target).value)"
+  />
+</label>
+
+<ng-content />

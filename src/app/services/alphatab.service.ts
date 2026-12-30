@@ -8,6 +8,15 @@ import { TabPlayerMode } from '../models/tab-player-mode.enum';
 
 export const SOUNDFONT_URL = '/alphatab/soundfont/sonivox.sf2';
 
+const ZOOM_KEY = 'pocket.zoom';
+export const MIN_ZOOM = 0.5;
+export const MAX_ZOOM = 2;
+
+function loadZoom(): number {
+  const zoom = Number(localStorage.getItem(ZOOM_KEY));
+  return zoom >= MIN_ZOOM && zoom <= MAX_ZOOM ? zoom : 1;
+}
+
 /**
  * Wraps the alphaTab API: loading Guitar Pro files, choosing the rendered track and
  * applying sync points. Normally the player runs in `EnabledExternalMedia` mode, so alphaTab
@@ -19,12 +28,16 @@ export class AlphaTabService implements OnDestroy {
   private readonly ngZone = inject(NgZone);
   private api: alphaTab.AlphaTabApi | null = null;
   private readonly apiListeners: (() => void)[] = [];
+  /** Rendering scale: the tab view's size-based scale times the user's zoom. */
+  private scale = 1;
 
   public readonly samples = signal<SampleTab[]>([]);
   public readonly ready = signal(false);
   public readonly loading = signal(false);
   public readonly error = signal<string | null>(null);
   public readonly fileName = signal<string | null>(null);
+  /** The library name of the loaded tab, or null when it isn't from the library (LibraryService). */
+  public readonly libraryTab = signal<string | null>(null);
   public readonly title = signal<string | null>(null);
   public readonly songTitle = signal<string | null>(null);
   public readonly artist = signal<string | null>(null);
@@ -41,6 +54,8 @@ export class AlphaTabService implements OnDestroy {
   public readonly playerReady = signal(false);
   /** alphaTab's own player is playing (only meaningful in synth mode). */
   public readonly playerPlaying = signal(false);
+  /** The user's zoom factor on top of the size-based scale (persisted). */
+  public readonly zoom = signal(loadZoom());
 
   private readonly beatListeners = new Set<(barIndex: number) => void>();
   private readonly rangeListeners = new Set<(range: alphaTab.synth.PlaybackRange | null) => void>();
@@ -71,7 +86,7 @@ export class AlphaTabService implements OnDestroy {
           },
           display: {
             layoutMode: alphaTab.LayoutMode.Page,
-            scale: 1,
+            scale: this.scale,
           },
           player: {
             playerMode: alphaTab.PlayerMode.EnabledExternalMedia,
@@ -145,6 +160,30 @@ export class AlphaTabService implements OnDestroy {
     api.updateSettings();
   }
 
+  public setZoom(zoom: number): void {
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(zoom * 10) / 10));
+    this.zoom.set(clamped);
+    localStorage.setItem(ZOOM_KEY, String(clamped));
+  }
+
+  /** Re-renders the tab at another scale (1 = alphaTab's default size). */
+  public setScale(scale: number): void {
+    const rounded = Math.round(scale * 100) / 100;
+    if (rounded === this.scale) {
+      return;
+    }
+    this.scale = rounded;
+    const api = this.api;
+    if (!api) {
+      return;
+    }
+    api.settings.display.scale = rounded;
+    api.updateSettings();
+    if (api.score) {
+      api.render();
+    }
+  }
+
   public async loadUrl(url: string, name: string): Promise<void> {
     try {
       const res = await fetch(url);
@@ -161,7 +200,7 @@ export class AlphaTabService implements OnDestroy {
     this.loadBytes(new Uint8Array(await file.arrayBuffer()), file.name);
   }
 
-  public loadBytes(bytes: Uint8Array, name: string): void {
+  public loadBytes(bytes: Uint8Array, name: string, libraryTab: string | null = null): void {
     const api = this.api;
     if (!api) {
       return;
@@ -176,6 +215,7 @@ export class AlphaTabService implements OnDestroy {
       }));
       const drums = tracks.find((t) => t.isPercussion) ?? tracks[0];
       this.timeline.set(null);
+      this.libraryTab.set(libraryTab);
       this.fileName.set(name);
       this.title.set([score.artist, score.title].filter(Boolean).join(' – ') || name);
       this.songTitle.set(score.title?.trim() || null);

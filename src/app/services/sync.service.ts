@@ -27,6 +27,7 @@ import {
 } from '../utils/timing-folder';
 import { parseYouTubeId, youTubeVideoKey } from '../utils/youtube';
 import { AlphaTabService } from './alphatab.service';
+import { LibraryService } from './library.service';
 import { YouTubePlayerService } from './youtube-player.service';
 import {
   Anchor,
@@ -93,6 +94,7 @@ const MAX_TAP_UNDO = 100;
 export class SyncService {
   private readonly mediaSourceService = inject(MediaSourceService);
   private readonly alphaTabService = inject(AlphaTabService);
+  private readonly libraryService = inject(LibraryService);
   private readonly youTubePlayerService = inject(YouTubePlayerService);
   private readonly ngZone = inject(NgZone);
 
@@ -198,6 +200,8 @@ export class SyncService {
     // Load the tab's settings for the playback mode whenever the tab or the mode changes.
     effect(() => {
       const file = this.alphaTabService.fileName();
+      // A tab of the same name may also be opened from the library, which has its own timing.
+      this.alphaTabService.libraryTab();
       const playbackType = this.playbackType();
       untracked(() => this.loadTabSettings(file, playbackType));
     });
@@ -307,7 +311,10 @@ export class SyncService {
       return false;
     }
     const playbackType = this.playbackType();
-    const timingFile = await this.readTabTimingFile(file);
+    const timingFile = await this.tryReadTabTimingFile(file);
+    if (!timingFile) {
+      return false;
+    }
     const settings: TabTimingSettings = {
       bpmOverride: this.bpmOverride(),
       startOffsetMs: this.startOffsetMs(),
@@ -322,7 +329,9 @@ export class SyncService {
       settings.videoId = videoId;
     }
     timingFile[playbackType] = settings;
-    await this.writeTabTimingFile(file, timingFile);
+    if (!(await this.tryWriteTabTimingFile(file, timingFile))) {
+      return false;
+    }
     if (videoId) {
       this.savedVideoId.set(videoId);
     }
@@ -337,24 +346,56 @@ export class SyncService {
     if (!file || !videoId) {
       return false;
     }
-    const timingFile = await this.readTabTimingFile(file);
+    const timingFile = await this.tryReadTabTimingFile(file);
+    if (!timingFile) {
+      return false;
+    }
     timingFile.youtube = {
       ...DEFAULT_SONG_SETTINGS,
       latencyMs: 0,
       ...timingFile.youtube,
       videoId,
     };
-    await this.writeTabTimingFile(file, timingFile);
+    if (!(await this.tryWriteTabTimingFile(file, timingFile))) {
+      return false;
+    }
     this.savedVideoId.set(videoId);
     return true;
   }
 
   /**
-   * Writes a tab's timing file to the chosen folder (asking for it the first time), or downloads
-   * it when the browser can't write files.
+   * Reads the timing file before changing it. Returns null when it can't be read (library errors
+   * are shown by LibraryService), so other playback modes' timing isn't overwritten.
+   */
+  private async tryReadTabTimingFile(file: string): Promise<TabTimingFile | null> {
+    try {
+      return await this.readTabTimingFile(file);
+    } catch (e) {
+      this.libraryService.error.set(e instanceof Error ? e.message : String(e));
+      return null;
+    }
+  }
+
+  private async tryWriteTabTimingFile(file: string, timingFile: TabTimingFile): Promise<boolean> {
+    try {
+      await this.writeTabTimingFile(file, timingFile);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Writes a tab's timing file: to the library for library tabs, otherwise to the chosen folder
+   * (asking for it the first time), or downloads it when the browser can't write files.
    */
   private async writeTabTimingFile(file: string, timingFile: TabTimingFile): Promise<void> {
     const json = `${JSON.stringify(timingFile, null, 2)}\n`;
+    const libraryTab = this.alphaTabService.libraryTab();
+    if (libraryTab !== null) {
+      await this.libraryService.writeTiming(libraryTab, json);
+      return;
+    }
     const companionName = `${file}.json`;
     const directory = await getSavedTimingDirectory();
     if (directory) {
@@ -525,7 +566,8 @@ export class SyncService {
 
   /** Loads the settings of a tab and playback mode, unless they are already loaded or loading. */
   private loadTabSettings(file: string | null, playbackType: PlaybackMode): Promise<void> {
-    const key = file ? `${file}.${playbackType}` : null;
+    const library = this.alphaTabService.libraryTab();
+    const key = file ? `${library === null ? 'local' : 'library'}:${file}.${playbackType}` : null;
     if (this.settingsLoad?.key === key) {
       return this.settingsLoad.done;
     }
@@ -566,11 +608,23 @@ export class SyncService {
     file: string | null,
     playbackType: PlaybackMode,
   ): Promise<TabTimingSettings> {
-    const settings = file ? (await this.readTabTimingFile(file))[playbackType] : undefined;
+    let settings: TabTimingSettings | undefined;
+    if (file) {
+      try {
+        settings = (await this.readTabTimingFile(file))[playbackType];
+      } catch (e) {
+        this.libraryService.error.set(e instanceof Error ? e.message : String(e));
+      }
+    }
     return settings ?? { ...DEFAULT_SONG_SETTINGS, latencyMs: 0 };
   }
 
+  /** Throws when a library tab's timing can't be read; local sources fall back to no timing. */
   private async readTabTimingFile(file: string): Promise<TabTimingFile> {
+    const libraryTab = this.alphaTabService.libraryTab();
+    if (libraryTab !== null) {
+      return (await this.libraryService.readTiming(libraryTab)) ?? {};
+    }
     let timingFile: TabTimingFile = {};
     try {
       const response = await fetch(`/samples/${encodeURIComponent(`${file}.json`)}`);

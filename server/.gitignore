@@ -1,0 +1,6 @@
+# Filled from dist/pocket/browser before building (see Dockerfile)
+/web/*
+!/web/.gitkeep
+# Local tab storage
+/data/
+/pocket
